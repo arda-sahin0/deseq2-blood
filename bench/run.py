@@ -1,6 +1,6 @@
 """Times the Blood port against R's DESeq2 and compares their results.
 
-Usage: run.py DESEQ2_BINARY PREFIX:REPEATS[:DESIGN] ...
+Usage: run.py DESEQ2_BINARY PREFIX:REPEATS[:DESIGN[:GROUP:REFERENCE]] ...
 PREFIX comes from make_input.py or prepare_real.py. DESIGN is such as "batch + condition". Runs are strictly one after another. Both programs use one core.
 """
 import os
@@ -58,10 +58,11 @@ def compare(prefix):
 
 
 for item in sys.argv[2:]:
-    prefix, repeats, *design = item.split(":", 2)
+    prefix, repeats, *design = item.split(":")
+    name = "_".join([prefix, *design[1:]])
     for i in range(int(repeats)):
-        s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design], prefix + "_b.tsv")
-        print(f"{prefix} run {i + 1}: Blood total {s:.2f} s, {m:.0f} MB", flush=True)
-        s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *design], prefix + "_rlog")
-        print(f"{prefix} run {i + 1}: R     total {s:.2f} s, {m:.0f} MB; {open(prefix + '_rlog').read().strip()}", flush=True)
-    compare(prefix)
+        s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design], name + "_b.tsv")
+        print(f"{name} run {i + 1}: Blood total {s:.2f} s, {m:.0f} MB", flush=True)
+        s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *design], name + "_rlog")
+        print(f"{name} run {i + 1}: R     total {s:.2f} s, {m:.0f} MB; {open(name + '_rlog').read().strip()}", flush=True)
+    compare(name)

@@ -5,7 +5,7 @@ namespace deseq2.results
 /// Outliers are replaced only where at least this many samples have the same factors.
 const REPLACE_FROM: u64 = 7
 
-/// One value per gene; NaN is R's NA. Fold changes are for the last coefficient of the design.
+/// One value per gene; NaN is R's NA. Fold changes are for the comparison the design asks for.
 pub struct Results {
     base_mean: Vec<f64>,
     log2_fold_change: Vec<f64>,
@@ -48,12 +48,8 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
     let genes: u64 = c.genes.len()
     let base_mean: Vec<f64> = own.base_mean.clone()
     let dispersion: Vec<f64> = last.dispersion.clone()
-    let change: Vec<f64> = Vec.with_capacity<f64>(genes)
-    let se: Vec<f64> = Vec.with_capacity<f64>(genes)
-    for gene in 0..genes {
-        change.push(fit.beta[gene * p + p - 1])
-        se.push(fit.se[gene * p + p - 1])
-    }
+    let change: Vec<f64> = fit.change.clone()
+    let se: Vec<f64> = fit.change_se.clone()
 
     // Replace outlying counts and refit those genes, keeping the trend and prior.
     let replaceable = deseq2.outliers.in_cell_of(d, REPLACE_FROM)
@@ -74,8 +70,8 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
         for j in 0..flagged.len() {
             let gene: u64 = flagged[j]
             base_mean[gene] = sub_own.base_mean[j]
-            change[gene] = sub_fit.beta[j * p + p - 1]
-            se[gene] = sub_fit.se[j * p + p - 1]
+            change[gene] = sub_fit.change[j]
+            se[gene] = sub_fit.change_se[j]
             if !sub_own.all_zero[j] {
                 dispersion[gene] = sub_last.dispersion[j]
                 refitted = refitted + 1
@@ -97,6 +93,15 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
     let pvalue: Vec<f64> = Vec.with_capacity<f64>(genes)
     for gene in 0..genes {
         let z: f64 = change[gene] / se[gene]
+        // DESeq2 calls a gene unchanged when neither chosen group has any reads.
+        if !d.chosen.is_empty() && base_mean[gene] > 0.0 {
+            let any: bool = false
+            for i in 0..n { if d.chosen[i] && c.at(gene, i) > 0 { any = true } }
+            if !any {
+                change[gene] = 0.0
+                z = 0.0
+            }
+        }
         let outlier: bool = worst[gene] > cutoff && !(d.two_groups && keeps_p_value(c, distances, gene))
         stat.push(z)
         pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else { deseq2.special.normal_two_sided(z) })

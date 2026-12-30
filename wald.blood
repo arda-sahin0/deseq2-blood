@@ -12,6 +12,9 @@ pub struct Fit {
     /// Coefficients and standard errors on the log2 scale, one row per gene, one column per coefficient.
     beta: Vec<f64>,
     se: Vec<f64>,
+    /// The fold change the design asks for, and its standard error.
+    change: Vec<f64>,
+    change_se: Vec<f64>,
     converged: Vec<bool>,
     iterations: Vec<u64>,
     deviance: Vec<f64>,
@@ -22,6 +25,8 @@ pub struct Fit {
 
 /// The fit of one gene; see `Fit`.
 pub struct GeneFit {
+    change: f64,
+    change_se: f64,
     beta: Vec<f64>,
     se: Vec<f64>,
     converged: bool,
@@ -38,7 +43,7 @@ fn factor(w: [f64], d: deseq2.design.Design) -> Vec<f64> {
     deseq2.design.cholesky(a, d.p)
 }
 
-/// Variances of the coefficients: the diagonal of `A^-1 X'WX A^-1` with `A = X'WX + ridge`.
+/// Variances of the coefficients, then of the design's contrast: from `A^-1 X'WX A^-1` with `A = X'WX + ridge`.
 fn variances(inverse: Vec<f64>, d: deseq2.design.Design) -> Vec<f64> {
     let p: u64 = d.p
     // A^-1 in the original coding.
@@ -58,6 +63,17 @@ fn variances(inverse: Vec<f64>, d: deseq2.design.Design) -> Vec<f64> {
         }
         out.push(own - deseq2.design.RIDGE * squares)
     }
+    let rotated: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    for k in 0..p { for j in 0..=k { rotated[k] = rotated[k] + d.r_inverse[j * p + k] * d.contrast[j] } }
+    let own: f64 = 0.0
+    let squares: f64 = 0.0
+    for i in 0..p {
+        let v: f64 = 0.0
+        for k in 0..p { v = v + half[i * p + k] * rotated[k] }
+        own = own + d.contrast[i] * v
+        squares = squares + v * v
+    }
+    out.push(own - deseq2.design.RIDGE * squares)
     out
 }
 
@@ -239,7 +255,10 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
         beta[k] = beta[k] / LN2
         se.push(std.f64.sqrt(std.f64.max(variance[k], 0.0)) / LN2)
     }
-    GeneFit { beta: move beta, se, converged, iterations, deviance, mu: move mu, hat }
+    let change: f64 = 0.0
+    for k in 0..p { change = change + d.contrast[k] * beta[k] }
+    let change_se: f64 = std.f64.sqrt(std.f64.max(variance[p], 0.0)) / LN2
+    GeneFit { change, change_se, beta: move beta, se, converged, iterations, deviance, mu: move mu, hat }
 }
 
 /// Fits every gene, with `dispersion` held fixed.
@@ -247,6 +266,8 @@ pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, 
     let n: u64 = d.n
     let genes: u64 = c.genes.len()
     let out: Fit = Fit {
+        change: Vec.with_capacity<f64>(genes),
+        change_se: Vec.with_capacity<f64>(genes),
         beta: Vec.with_capacity<f64>(genes * d.p),
         se: Vec.with_capacity<f64>(genes * d.p),
         converged: Vec.with_capacity<bool>(genes),
@@ -258,6 +279,8 @@ pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, 
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
     for gene in 0..genes {
         if std.f64.is_nan(dispersion[gene]) {
+            out.change.push(std.f64.NAN)
+            out.change_se.push(std.f64.NAN)
             for k in 0..d.p {
                 out.beta.push(std.f64.NAN)
                 out.se.push(std.f64.NAN)
@@ -277,6 +300,8 @@ pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, 
         for v in one.se { out.se.push(v) }
         for v in one.mu { out.mu.push(v) }
         for v in one.hat { out.hat.push(v) }
+        out.change.push(one.change)
+        out.change_se.push(one.change_se)
         out.converged.push(one.converged)
         out.iterations.push(one.iterations)
         out.deviance.push(one.deviance)

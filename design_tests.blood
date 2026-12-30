@@ -4,16 +4,22 @@ namespace deseq2.design_checks
 
 fn same(got: f64, want: str, tol: f64) -> bool { deseq2.dispersion_checks.same(got, want, tol) }
 
-/// Runs one saved dataset. Returns how many genes are off by more than 1e-6 anywhere.
-fn compare(name: str, formula: str, tol: f64) -> u64 needs { std.sys.Fs } fails {
+/// Runs one saved dataset, comparing two chosen groups unless `pair` is empty. Returns how many
+/// genes are off by more than 1e-6 anywhere.
+fn compare(name: str, formula: str, pair: Vec<str>, tol: f64) -> u64 needs { std.sys.Fs } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
     let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${name}_samples.tsv")?, c.samples, formula)?
+    let saved: str = name.clone()
+    if pair.len() == 2 {
+        deseq2.design.choose(mut d, pair[0], pair[1])?
+        saved.push("_${pair[0]}_${pair[1]}")
+    }
     let r = deseq2.results.run(c, d)?
     // R leaves out the header of the gene column.
-    let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${name}_r.tsv")?}"
+    let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
     let off: Vec<bool> = Vec.filled<bool>(400, false)
     let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
     for k in 0..names.len() {
@@ -34,18 +40,51 @@ fn compare(name: str, formula: str, tol: f64) -> u64 needs { std.sys.Fs } fails 
 test "several factors and a number match R" {
     provide { std.sys.Host } {
         // The few genes that are off went through R's `optim`, which stops early.
-        assert compare("mixed", "batch + number(age) + condition", 0.002)? <= 6
+        assert compare("mixed", "batch + number(age) + condition", [], 0.002)? <= 6
     }
 }
 
+test "chosen groups match R" {
+    provide { std.sys.Host } {
+        let formula = "batch + number(age) + condition"
+        // Against the reference group, between two others, and with the reference on top.
+        // Genes sharing an adjusted p-value with one of the six `optim` genes are off with it.
+        assert compare("mixed", formula, ["low", "ctl"], 0.004)? <= 12
+        assert compare("mixed", formula, ["high", "low"], 0.004)? <= 10
+        assert compare("mixed", formula, ["ctl", "high"], 0.004)? <= 6
+    }
+}
+
+fn rejects(mut d: deseq2.design.Design, group: str, reference: str) -> bool {
+    deseq2.design.choose(mut d, group, reference) catch { _ => return true }
+    false
+}
+
+test "group choices are checked" {
+    let samples: Vec<str> = ["a", "b", "c", "d", "e"]
+    let table = "sample\tgroup\tage\na\tx\t1\nb\ty\t2\nc\tz\t4\nd\tx\t8\ne\ty\t9\n"
+    let d = deseq2.design.parse_tsv(table, samples, "group")?
+    assert d.contrast == [0.0, 0.0, 1.0]
+    deseq2.design.choose(mut d, "y", "z")?
+    assert d.contrast == [0.0, 1.0, -1.0]
+    assert d.chosen == [false, true, true, false, true]
+    assert d.compared == "group y with z"
+    deseq2.design.choose(mut d, "x", "y")?
+    assert d.contrast == [0.0, -1.0, 0.0]
+    assert rejects(mut d, "w", "x")
+    assert rejects(mut d, "x", "x")
+    let number = deseq2.design.parse_tsv(table, samples, "number(age)")?
+    assert rejects(mut number, "1", "2")
+}
+
 test "a paired design with 3 spare samples matches R" {
-    provide { std.sys.Host } { assert compare("paired", "pair + condition", 1e-6)? == 0 }
+    provide { std.sys.Host } { assert compare("paired", "pair + condition", [], 1e-6)? == 0 }
 }
 
 test "2 and 1 spare samples match R" {
     provide { std.sys.Host } {
-        assert compare("four", "condition", 1e-6)? == 0
-        assert compare("three", "", 1e-6)? == 0
+        assert compare("four", "condition", [], 1e-6)? == 0
+        assert compare("three", "", [], 1e-6)? == 0
     }
 }
 

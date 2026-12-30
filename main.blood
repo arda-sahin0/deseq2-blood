@@ -9,9 +9,10 @@ pub fn main() fails {
 } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() < 1 || args.len() > 3 {
-            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN]]")
+        if args.len() < 1 || args.len() == 4 || args.len() > 5 {
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
+            std.sys.Stdio.eprintln("GROUP REFERENCE picks two groups of the last factor. Without them, its last group is compared with its first.")
             std.sys.Stdio.eprintln("Write number(age) for a column of measurements. Without DESIGN, the second column is used.")
             return
         }
@@ -27,7 +28,7 @@ pub fn main() fails {
             let factors = deseq2.size_factors.estimate(counts)?
             for i in 0..factors.len() { out.push("${counts.samples[i]}\t${factors[i]}\n") }
         } else {
-            let formula: str = if args.len() == 3 { args[2].clone() } else { "" }
+            let formula: str = if args.len() >= 3 { args[2].clone() } else { "" }
             let sample_text = std.sys.Fs.read_text(args[1])?
             let design = deseq2.design.parse_tsv(sample_text, counts.samples, formula) catch {
                 deseq2.counts.BadTable { line, reason } => {
@@ -38,6 +39,14 @@ pub fn main() fails {
                     std.sys.Stdio.eprintln("design: $reason")
                     fail deseq2.design.BadDesign { reason }
                 },
+            }
+            if args.len() == 5 {
+                deseq2.design.choose(mut design, args[3], args[4]) catch {
+                    deseq2.design.BadDesign { reason } => {
+                        std.sys.Stdio.eprintln("design: $reason")
+                        fail deseq2.design.BadDesign { reason }
+                    }
+                }
             }
             let r = deseq2.results.run(counts, design) catch {
                 deseq2.design.BadDesign { reason } => {

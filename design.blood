@@ -24,7 +24,15 @@ pub struct Design {
     cells: u64,
     /// One factor with exactly two levels.
     two_groups: bool,
-    /// What the last coefficient means.
+    /// The last factor: its name, its levels (none for a number) and each sample's level.
+    factor: str,
+    levels: Vec<str>,
+    level_of: Vec<u64>,
+    /// The reported fold change is this combination of the coefficients; see `choose`.
+    contrast: Vec<f64>,
+    /// Samples in the two chosen groups; empty unless `choose` was called.
+    chosen: Vec<bool>,
+    /// What the fold change means.
     compared: str,
 }
 
@@ -61,6 +69,9 @@ pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { d
     let columns: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
     let seen: Vec<str> = Vec.new<str>()
     let compared: str = ""
+    let last_name: str = ""
+    let last_levels: Vec<str> = Vec.new<str>()
+    let level_of: Vec<u64> = Vec.new<u64>()
     let two_groups: bool = false
     for term in terms {
         let name: str = term.trim()
@@ -74,6 +85,9 @@ pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { d
             if row[at].is_empty() || row[at] == "NA" { fail BadDesign { reason: "'$name' has a missing value" } }
         }
         two_groups = false
+        last_name = name.clone()
+        last_levels = Vec.new<str>()
+        level_of = Vec.new<u64>()
         if numeric {
             let column: Vec<f64> = Vec.with_capacity<f64>(n)
             for row in rows {
@@ -96,14 +110,47 @@ pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { d
             }
             compared = "$name ${levels[levels.len() - 1]} with ${levels[0]}"
             two_groups = levels.len() == 2 && terms.len() == 1
+            for row in rows { for k in 0..levels.len() { if row[at] == levels[k] { level_of.push(k) } } }
+            last_levels = move levels
         }
         seen.push(name.clone())
     }
-    from_columns(columns, two_groups, compared)?
+    let d = from_columns(columns)?
+    d.two_groups = two_groups
+    d.factor = move last_name
+    d.levels = move last_levels
+    d.level_of = move level_of
+    d.compared = move compared
+    d
+}
+
+/// Compares `group` with `reference`, two levels of the last factor, like DESeq2's `contrast`.
+pub fn choose(mut d: Design, group: str, reference: str) fails { BadDesign } {
+    if d.levels.is_empty() { fail BadDesign { reason: "'${d.factor}' is a number, so it has no groups to choose" } }
+    if group == reference { fail BadDesign { reason: "cannot compare '$group' with itself" } }
+    for name in [group.clone(), reference.clone()] {
+        if !d.levels.contains(name) {
+            let known: str = d.levels[0].clone()
+            for k in 1..d.levels.len() { known.push(", ${d.levels[k]}") }
+            fail BadDesign { reason: "'$name' is not a group of '${d.factor}', which has: $known" }
+        }
+    }
+    let contrast: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
+    let chosen: Vec<bool> = Vec.filled<bool>(d.n, false)
+    let before: u64 = d.p - d.levels.len()
+    for k in 0..d.levels.len() {
+        let sign: f64 = if d.levels[k] == group { 1.0 } else if d.levels[k] == reference { -1.0 } else { 0.0 }
+        // The first level is part of the intercept and has no coefficient.
+        if k > 0 { contrast[before + k] = sign }
+        if sign != 0.0 { for i in 0..d.n { if d.level_of[i] == k { chosen[i] = true } } }
+    }
+    d.contrast = move contrast
+    d.chosen = move chosen
+    d.compared = "${d.factor} $group with $reference"
 }
 
 /// Finishes a design from the columns of its model matrix.
-fn from_columns(columns: Vec<Vec<f64>>, two_groups: bool, compared: str) -> Design fails { BadDesign } {
+fn from_columns(columns: Vec<Vec<f64>>) -> Design fails { BadDesign } {
     let p: u64 = columns.len()
     let n: u64 = columns[0].len()
     if n <= p { fail BadDesign { reason: "no replicates: there are as many coefficients as samples" } }
@@ -162,7 +209,12 @@ fn from_columns(columns: Vec<Vec<f64>>, two_groups: bool, compared: str) -> Desi
         if found == first.len() { first.push(i) }
         cell_of.push(found)
     }
-    Design { n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), two_groups, compared: compared.clone() }
+    let contrast: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    contrast[p - 1] = 1.0
+    Design {
+        n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), two_groups: false,
+        factor: "", levels: Vec.new<str>(), level_of: Vec.new<u64>(), contrast, chosen: Vec.new<bool>(), compared: "",
+    }
 }
 
 /// Coefficients in the original coding from ones in the basis `q`.
