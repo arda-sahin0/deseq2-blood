@@ -1,0 +1,49 @@
+# deseq2-blood
+
+DESeq2 differential expression analysis for pandas tables, computed by a port of DESeq2 to Blood.
+
+```python
+import pandas as pd
+from deseq2_blood import deseq2
+
+counts = pd.read_csv("counts.tsv", sep="\t", index_col=0)    # genes as rows, samples as columns
+samples = pd.read_csv("samples.tsv", sep="\t", index_col=0)  # one row per sample
+
+results = deseq2(counts, samples, "batch + condition", compare=("treated", "control"), shrink=True)
+results.sort_values("padj").head(20)
+```
+
+- **counts:** raw whole-number counts, not normalised ones. If your samples are the rows, pass `counts.T`.
+- **samples:** matched to the count columns by name, so the order does not matter.
+- **design:** the columns to account for; the last one is compared. Columns are categories, also when
+  they hold whole numbers. Write `number(age)` for a measurement, and center and scale large ones.
+- **compare:** `(group, reference)`. A positive fold change means higher in the first. It is required,
+  so that the direction is never a surprise.
+- **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
+
+The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN marks values DESeq2
+leaves out on purpose. `results.attrs["size_factors"]` holds the size factors.
+
+## Requirements
+
+- **Linux x86-64** with glibc 2.34 or newer (Ubuntu 22.04 or later): works directly.
+- **Windows:** needs WSL with a distribution that has `python3`. The package runs the calculation there
+  by itself. If that is not your default distribution, set `DESEQ2_BLOOD_WSL` to its name.
+- macOS is not supported yet.
+
+## Build, install and test
+
+The compiled library is not in Git. In Linux or WSL, with Blood 0.0.28 and Clang, from the project folder:
+
+```sh
+sh tools/build_python.sh
+```
+
+Then, with the Python you want to use it from:
+
+```sh
+pip install ./python
+pytest python/tests
+```
+
+The project's main README lists what the port can and cannot do.

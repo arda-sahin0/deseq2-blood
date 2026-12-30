@@ -1,0 +1,125 @@
+"""Checks the Python package against R's saved results, and its handling of bad input."""
+import pathlib
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from deseq2_blood import deseq2
+
+DATA = pathlib.Path(__file__).resolve().parents[2] / "testdata/designs"
+MIXED = "batch + number(age) + condition"
+
+
+def load(name):
+    return tuple(pd.read_csv(DATA / f"{name}{end}.tsv", sep="\t", index_col=0) for end in ("", "_samples"))
+
+
+@pytest.fixture
+def paired():
+    return load("paired")
+
+
+@pytest.mark.parametrize("name, design, compare, saved", [
+    ("four", "condition", None, "four"),
+    ("three", "condition", None, "three"),
+    ("paired", "pair + condition", None, "paired"),
+    ("mixed", MIXED, ("low", "ctl"), "mixed_low_ctl"),
+    ("mixed", MIXED, ("ctl", "high"), "mixed_ctl_high"),
+])
+def test_matches_r(name, design, compare, saved):
+    counts, samples = load(name)
+    if compare is None:
+        groups = list(dict.fromkeys(samples["condition"]))
+        compare = (groups[-1], groups[0])
+    got = deseq2(counts, samples, design, compare)
+    want = pd.read_csv(DATA / f"{saved}_r.tsv", sep="\t")
+    assert list(got.index) == list(want.index)
+    for column in ("baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj", "dispersion"):
+        # As in the port's own tests, a few genes of "mixed" differ slightly where R stops early.
+        np.testing.assert_allclose(got[column], want[column], rtol=0.004 if name == "mixed" else 1e-4, atol=1e-6)
+
+
+def test_shrinkage_adds_columns_only(paired):
+    plain = deseq2(*paired, "pair + condition", groups(paired))
+    shrunk = deseq2(*paired, "pair + condition", groups(paired), shrink=True)
+    assert list(shrunk.columns) == [*plain.columns, "shrunkLFC", "shrunkSD"]
+    pd.testing.assert_frame_equal(plain, shrunk[plain.columns], check_exact=True)
+    want = pd.read_csv(DATA / "paired_r.tsv", sep="\t")
+    np.testing.assert_allclose(shrunk["shrunkLFC"], want["shrunkLFC"], atol=0.02)
+    assert shrunk.attrs["prior_scale"] == pytest.approx(0.942775, abs=2e-4)
+
+
+def groups(study):
+    names = list(dict.fromkeys(study[1]["condition"]))
+    return names[-1], names[0]
+
+
+def test_samples_are_matched_by_name(paired):
+    counts, samples = paired
+    want = deseq2(counts, samples, "pair + condition", groups(paired))
+    got = deseq2(counts, samples.iloc[::-1], "~ pair + condition", groups(paired))
+    pd.testing.assert_frame_equal(got, want, check_exact=True)
+    assert list(got.attrs["size_factors"]) == list(counts.columns)
+
+
+def test_swapping_the_groups_flips_the_sign(paired):
+    group, reference = groups(paired)
+    a = deseq2(*paired, "condition", (group, reference))
+    b = deseq2(*paired, "condition", (reference, group))
+    np.testing.assert_allclose(a["log2FoldChange"], -b["log2FoldChange"], rtol=1e-12)
+
+
+def test_accepts_other_column_types(paired):
+    counts, samples = paired
+    want = deseq2(counts, samples, "pair + condition", groups(paired))
+    samples = samples.assign(condition=samples["condition"].astype("category"),
+                             pair=samples["pair"].astype("category").cat.codes)
+    got = deseq2(counts.astype(float), samples, "pair + condition", groups(paired))
+    pd.testing.assert_frame_equal(got, want, check_exact=True)
+
+
+def test_measurement_needs_no_groups():
+    counts, samples = load("mixed")
+    got = deseq2(counts, samples, "batch + number(age)")
+    assert "age" in got.attrs["compared"] and got["pvalue"].notna().any()
+    with pytest.raises(ValueError, match="leave out compare"):
+        deseq2(counts, samples, "batch + number(age)", ("low", "ctl"))
+
+
+def test_runs_side_by_side(paired):
+    want = deseq2(*paired, "pair + condition", groups(paired))
+    with ThreadPoolExecutor(4) as pool:
+        for got in pool.map(lambda _: deseq2(*paired, "pair + condition", groups(paired)), range(8)):
+            pd.testing.assert_frame_equal(got, want, check_exact=True)
+
+
+def broken(counts, value):
+    counts = counts.astype(float)
+    counts.iloc[3, 2] = value
+    return counts
+
+
+@pytest.mark.parametrize("change, reason", [
+    (lambda c, s: dict(counts=broken(c, 1.5)), "whole numbers"),
+    (lambda c, s: dict(counts=broken(c, -1)), "whole numbers"),
+    (lambda c, s: dict(counts=broken(c, np.nan)), "whole numbers"),
+    (lambda c, s: dict(counts=c.reset_index()), "not numeric"),
+    (lambda c, s: dict(counts=c.T), "counts.T"),
+    (lambda c, s: dict(counts=c * 0), "normalised"),
+    (lambda c, s: dict(samples=s.iloc[1:]), "same samples; only in counts"),
+    (lambda c, s: dict(samples=pd.concat([s, s.iloc[:1]])), "same name"),
+    (lambda c, s: dict(design="cell + condition"), "no column called 'cell'"),
+    (lambda c, s: dict(compare=None), "compare must name two groups"),
+    (lambda c, s: dict(compare="treated"), "compare must name two groups"),
+    (lambda c, s: dict(compare=("mid", "ctl")), "not a group"),
+    (lambda c, s: dict(samples=s.assign(condition=[None, *s["condition"][1:]])), "missing values"),
+    (lambda c, s: dict(samples=s.assign(condition=["a\tb", *s["condition"][1:]])), "tabs"),
+    (lambda c, s: dict(samples=s.assign(pair=np.arange(len(s)) / 2)), r"number\(pair\)"),
+])
+def test_bad_input_is_explained(paired, change, reason):
+    counts, samples = paired
+    given = dict(counts=counts, samples=samples, design="pair + condition", compare=groups(paired))
+    with pytest.raises(ValueError, match=reason):
+        deseq2(**{**given, **change(counts, samples)})

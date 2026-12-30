@@ -2,4 +2,5 @@ Package {
     name: "deseq2"
     version: "0.1.0"
     entry: "deseq2.main.main"
+    ffi: Ffi { symbols: ["deseq2_run"] }
 }

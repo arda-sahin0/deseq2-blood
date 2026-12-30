@@ -5,3 +5,9 @@
 /deseq2
 *.exe
 __pycache__/
+
+# Python package: the compiled library and build leftovers
+/python/src/deseq2_blood/*.so
+/python/build/
+/python/dist/
+*.egg-info/

@@ -17,6 +17,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Outlier removal and replacement (Cook's distance) | Done, matches R's DESeq2 1.46.0 |
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
 | Fold change shrinkage | Done, close to apeglm 1.28.0 (see "Shrinkage") |
+| Python package | Done, gives exactly the command line's numbers (see [python/](python/README.md)) |
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
@@ -55,6 +56,12 @@ is compared; without a design, the second column is used.
   factor. As in R, a gene without reads in either chosen group is then reported as unchanged (p = 1).
 - `number(age)` treats a column as a measurement. Its fold change is per unit. R loses accuracy when
   such values are large, so compare with R only after centering and scaling them, as DESeq2 advises.
+
+## Use from Python
+
+`from deseq2_blood import deseq2` takes pandas tables and returns one. [python/README.md](python/README.md)
+shows how to build, install and use it. It calls the same code through `library.blood`, which exports the
+analysis as a C function that other languages can use too.
 
 ## Shrinkage
 
