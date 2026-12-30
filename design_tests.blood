@@ -1,0 +1,99 @@
+// Checks designs with several factors, numbers and few samples against R's DESeq2 1.46.0, whose
+// results are saved in testdata/designs/. These tests read files, so they need native test runs.
+namespace deseq2.design_checks
+
+fn same(got: f64, want: str, tol: f64) -> bool { deseq2.dispersion_checks.same(got, want, tol) }
+
+/// Runs one saved dataset. Returns how many genes are off by more than 1e-6 anywhere.
+fn compare(name: str, formula: str, tol: f64) -> u64 needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} {
+    let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
+    let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${name}_samples.tsv")?, c.samples, formula)?
+    let r = deseq2.results.run(c, d)?
+    // R leaves out the header of the gene column.
+    let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${name}_r.tsv")?}"
+    let off: Vec<bool> = Vec.filled<bool>(400, false)
+    let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
+    for k in 0..names.len() {
+        let expected = deseq2.dispersion_checks.column(want, names[k])
+        assert expected.len() == 400
+        for i in 0..400u64 {
+            let got: f64 = if k == 0 { r.base_mean[i] } else if k == 1 { r.log2_fold_change[i] } else if k == 2 { r.se[i] }
+                else if k == 3 { r.stat[i] } else if k == 4 { r.pvalue[i] } else if k == 5 { r.padj[i] } else { r.dispersion[i] }
+            assert same(got, expected[i], tol)
+            if !same(got, expected[i], 1e-6) { off[i] = true }
+        }
+    }
+    let count: u64 = 0
+    for o in off { if o { count = count + 1 } }
+    count
+}
+
+test "several factors and a number match R" {
+    provide { std.sys.Host } {
+        // The few genes that are off went through R's `optim`, which stops early.
+        assert compare("mixed", "batch + number(age) + condition", 0.002)? <= 6
+    }
+}
+
+test "a paired design with 3 spare samples matches R" {
+    provide { std.sys.Host } { assert compare("paired", "pair + condition", 1e-6)? == 0 }
+}
+
+test "2 and 1 spare samples match R" {
+    provide { std.sys.Host } {
+        assert compare("four", "condition", 1e-6)? == 0
+        assert compare("three", "", 1e-6)? == 0
+    }
+}
+
+test "a coefficient at its limit does not stop the others" {
+    // One sample with reads out of 24. Expected values: a separate active-set Newton solver.
+    let samples: Vec<str> = Vec.new<str>()
+    let table: str = "sample\tbatch\tage\tcondition\n"
+    let batch = "q p q p p r q r q p q p p r q r q p q p p r q r".split(" ")
+    let age = "0.984023 0.994471 0.075091 -0.645786 -1.371887 -0.337585 -0.259228 -1.398005 -1.387558 1.595202 0.503439 -0.802498 -0.175649 1.516846 1.276553 1.109393 -0.311466 0.007183 0.581795 -1.350992 0.200461 -0.687576 1.219092 -1.33532".split(" ")
+    let y: Vec<f64> = Vec.filled<f64>(24, 0.0)
+    y[9] = 6.0
+    for i in 0..24u64 {
+        samples.push("s$i")
+        let condition: str = if i < 9 { "ctl" } else if i < 16 { "low" } else { "high" }
+        table.push("s$i\t${batch[i]}\t${age[i]}\t$condition\n")
+    }
+    let d = deseq2.design.parse_tsv(table, samples, "batch + number(age) + condition")?
+    let fit = deseq2.wald.fit_gene(y, Vec.filled<f64>(24, 1.0), 24.0, d)
+    let want: Vec<f64> = [-30.0, 10.766935848334702, -7.715228803558513, 8.420200677566925, 8.3603777027811, -1.7123343710854728]
+    assert fit.converged
+    for k in 0..6u64 { assert std.f64.abs(fit.beta[k] - want[k]) < 0.0001 }
+}
+
+fn refused(table: str, formula: str) -> bool {
+    let samples: Vec<str> = ["a", "b", "c", "d"]
+    let d: Option<deseq2.design.Design> = try deseq2.design.parse_tsv(table, samples, formula)
+    d.is_none()
+}
+
+test "designs are read and checked" {
+    let samples: Vec<str> = ["a", "b", "c", "d"]
+    let table = "sample\tgroup\tage\tcopy\tflat\ngood\n".replace("good\n", "a\tx\t1.5\tm\tz\nb\tx\t2\tm\tz\nc\ty\t4\tn\tz\nd\ty\t8\tn\tz\n")
+    let d = deseq2.design.parse_tsv(table, samples, "~ number( age ) + group")?
+    assert d.p == 3
+    assert d.cells == 4
+    assert !d.two_groups
+    assert d.compared == "group y with x"
+    assert d.x == [1.0, 1.5, 0.0, 1.0, 2.0, 0.0, 1.0, 4.0, 1.0, 1.0, 8.0, 1.0]
+    assert deseq2.design.parse_tsv(table, samples, "")?.two_groups
+    assert !refused(table, "number(age)")
+    assert refused(table, "missing")
+    assert refused(table, "group + group")
+    assert refused(table, "group +")
+    assert refused(table, "sample")
+    assert refused(table, "flat")
+    assert refused(table, "number(group)")
+    // `copy` splits the samples exactly like `group`; `age` as a category uses up every sample.
+    assert refused(table, "copy + group")
+    assert refused(table, "age")
+    assert refused(table.replace("\t4\t", "\tNA\t"), "number(age)")
+}

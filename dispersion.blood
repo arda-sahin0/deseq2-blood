@@ -1,14 +1,11 @@
 // Dispersion estimation, ported from DESeq2 1.46.0 (LGPL >= 3): estimateDispersionsGeneEst,
 // estimateDispersionsFit (parametric), estimateDispersionsMAP and fitDisp / fitDispGrid.
-// Supports designs with one grouping factor, without observation weights.
+// Without observation weights.
 namespace deseq2.dispersion
 
 const MIN_DISP: f64 = 0.00000001
 const MAX_ITER: u64 = 100
 const GRID_POINTS: u64 = 20
-
-/// The samples cannot support a dispersion estimate this port can make.
-pub struct BadDesign { reason: str }
 
 /// The trend `asympt + extra / mean` does not describe the data. DESeq2 would switch to a local
 /// regression here, which this port does not have.
@@ -45,8 +42,8 @@ pub struct Final {
 fn max_disp(samples: u64) -> f64 { std.f64.max(10.0, samples.to_f64()) }
 
 /// Log posterior of the log dispersion: negative binomial likelihood, Cox-Reid adjustment and
-/// optional prior. For one grouping factor the Cox-Reid determinant is a product over groups.
-fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Option<Prior>) -> f64 {
+/// optional prior.
+fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
     let alpha: f64 = std.f64.exp(log_alpha)
     let size: f64 = 1.0 / alpha
     let lgamma_size: f64 = deseq2.special.lgamma(size)
@@ -55,22 +52,22 @@ fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, p
         likelihood = likelihood + (deseq2.special.lgamma(y[i] + size) - lgamma_size
             - y[i] * std.f64.ln(mu[i] + size) - size * std.f64.ln(1.0 + mu[i] * alpha))
     }
-    let log_det: f64 = 0.0
-    for k in 0..g.names.len() {
-        let w: f64 = 0.0
-        for i in 0..mu.len() { if g.of[i] == k { w = w + 1.0 / (1.0 / mu[i] + alpha) } }
-        log_det = log_det + std.f64.ln(w)
-    }
+    let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
+    for m in mu { w.push(1.0 / (1.0 / m + alpha)) }
+    let l = deseq2.design.cholesky(d.weighted(w), d.p)
+    // The constant part matters: DESeq2 judges progress relative to the size of this value.
+    let log_det: f64 = d.log_det
+    for j in 0..d.p { log_det = log_det + 2.0 * std.f64.ln(l[j * d.p + j]) }
     let result: f64 = likelihood - 0.5 * log_det
     if prior is .Some(p) {
-        let d: f64 = log_alpha - p.mean
-        result = result - 0.5 * d * d / p.variance
+        let off: f64 = log_alpha - p.mean
+        result = result - 0.5 * off * off / p.variance
     }
     result
 }
 
 /// Derivative of `log_posterior` with respect to the log dispersion.
-fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Option<Prior>) -> f64 {
+fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
     let alpha: f64 = std.f64.exp(log_alpha)
     let size: f64 = 1.0 / alpha
     let digamma_size: f64 = deseq2.special.digamma(size)
@@ -80,30 +77,29 @@ fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], g: deseq2.groups.Gro
         sum = sum + (digamma_size + std.f64.ln(1.0 + ma) - ma / (1.0 + ma)
             - deseq2.special.digamma(y[i] + size) + y[i] / (mu[i] + size))
     }
-    let ratio: f64 = 0.0
-    for k in 0..g.names.len() {
-        let w: f64 = 0.0
-        let dw: f64 = 0.0
-        for i in 0..mu.len() {
-            if g.of[i] == k {
-                let v: f64 = 1.0 / (1.0 / mu[i] + alpha)
-                w = w + v
-                dw = dw - v * v
-            }
-        }
-        ratio = ratio + dw / w
+    // Derivative of the log determinant: the trace of B^-1 dB.
+    let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
+    let dw: Vec<f64> = Vec.with_capacity<f64>(mu.len())
+    for m in mu {
+        let v: f64 = 1.0 / (1.0 / m + alpha)
+        w.push(v)
+        dw.push(-v * v)
     }
+    let inverse = deseq2.design.cholesky_inverse(deseq2.design.cholesky(d.weighted(w), d.p), d.p)
+    let change = d.weighted(dw)
+    let ratio: f64 = 0.0
+    for k in 0..inverse.len() { ratio = ratio + inverse[k] * change[k] }
     let result: f64 = (sum / (alpha * alpha) - 0.5 * ratio) * alpha
     if prior is .Some(p) { result = result - (log_alpha - p.mean) / p.variance }
     result
 }
 
 /// Climbs the log posterior from `start` with DESeq2's Armijo line search.
-fn search(start: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Option<Prior>) -> Search {
+fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> Search {
     let floor: f64 = std.f64.ln(MIN_DISP / 10.0)
     let a: f64 = start
-    let lp: f64 = log_posterior(a, y, mu, g, prior)
-    let slope: f64 = log_posterior_slope(a, y, mu, g, prior)
+    let lp: f64 = log_posterior(a, y, mu, d, prior)
+    let slope: f64 = log_posterior_slope(a, y, mu, d, prior)
     let first: f64 = lp
     let step: f64 = 1.0
     let iterations: u64 = 0
@@ -114,7 +110,7 @@ fn search(start: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Optio
         if proposed < -30.0 { step = (-30.0 - a) / slope }
         if proposed > 10.0 { step = (10.0 - a) / slope }
         let next: f64 = a + step * slope
-        let lp_next: f64 = log_posterior(next, y, mu, g, prior)
+        let lp_next: f64 = log_posterior(next, y, mu, d, prior)
         if -lp_next <= -lp - step * 0.0001 * (slope * slope) {
             accepted = accepted + 1
             a = next
@@ -123,7 +119,7 @@ fn search(start: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Optio
             if change < 0.000001 { lp = lp_next; break }
             if a < floor { break }
             lp = lp_next
-            slope = log_posterior_slope(a, y, mu, g, prior)
+            slope = log_posterior_slope(a, y, mu, d, prior)
             step = std.f64.min(step * 1.1, 1.0)
             if accepted % 5 == 0 { step = step / 2.0 }
         } else {
@@ -134,34 +130,30 @@ fn search(start: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Optio
 }
 
 /// The best of `GRID_POINTS` evenly spaced values from `lo` to `hi`; ties go to the lowest.
-fn best_on_grid(lo: f64, hi: f64, y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Option<Prior>) -> f64 {
+fn best_on_grid(lo: f64, hi: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
     let step: f64 = (hi - lo) / (GRID_POINTS - 1).to_f64()
     let best: f64 = lo
     let best_lp: f64 = std.f64.NEG_INFINITY
     for t in 0..GRID_POINTS {
         let a: f64 = lo + t.to_f64() * step
-        let lp: f64 = log_posterior(a, y, mu, g, prior)
+        let lp: f64 = log_posterior(a, y, mu, d, prior)
         if lp > best_lp { best = a; best_lp = lp }
     }
     best
 }
 
 /// Coarse then fine grid search, for genes where the line search did not settle.
-fn grid_search(y: [f64], mu: [f64], g: deseq2.groups.Groups, prior: Option<Prior>) -> f64 {
+fn grid_search(y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
     let lo: f64 = std.f64.ln(MIN_DISP)
     let hi: f64 = std.f64.ln(max_disp(y.len()))
     let delta: f64 = (hi - lo) / (GRID_POINTS - 1).to_f64()
-    let coarse: f64 = best_on_grid(lo, hi, y, mu, g, prior)
-    std.f64.exp(best_on_grid(coarse - delta, coarse + delta, y, mu, g, prior))
+    let coarse: f64 = best_on_grid(lo, hi, y, mu, d, prior)
+    std.f64.exp(best_on_grid(coarse - delta, coarse + delta, y, mu, d, prior))
 }
 
 /// Stage 1: one dispersion per gene, using only that gene's counts.
-pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Groups) -> GeneWise fails { BadDesign } {
+pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design) -> GeneWise fails { deseq2.design.BadDesign } {
     let n: u64 = c.samples.len()
-    let groups: u64 = g.names.len()
-    if n <= groups { fail BadDesign { reason: "every group has one sample, so there are no replicates" } }
-    let size: Vec<f64> = Vec.filled<f64>(groups, 0.0)
-    for i in 0..n { size[g.of[i]] = size[g.of[i]] + 1.0 }
     let inverse_factor: f64 = 0.0
     for i in 0..n { inverse_factor = inverse_factor + 1.0 / factors[i] }
     inverse_factor = inverse_factor / n.to_f64()
@@ -178,15 +170,12 @@ pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Gr
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
     let normal: Vec<f64> = Vec.filled<f64>(n, 0.0)
     let mu: Vec<f64> = Vec.filled<f64>(n, 0.0)
-    let group_mean: Vec<f64> = Vec.filled<f64>(groups, 0.0)
     for gene in 0..genes {
         let sum: f64 = 0.0
-        for k in 0..groups { group_mean[k] = 0.0 }
         for i in 0..n {
             y[i] = c.at(gene, i).to_f64()
             normal[i] = y[i] / factors[i]
             sum = sum + normal[i]
-            group_mean[g.of[i]] = group_mean[g.of[i]] + normal[i]
         }
         let mean: f64 = sum / n.to_f64()
         out.base_mean.push(mean)
@@ -197,27 +186,37 @@ pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Gr
             for i in 0..n { out.mu.push(std.f64.NAN) }
             continue
         }
-        for k in 0..groups { group_mean[k] = group_mean[k] / size[k] }
+        // Ordinary least squares fit of the normalized counts.
+        let fitted: Vec<f64> = Vec.filled<f64>(n, 0.0)
+        let gamma = d.project(normal)
+        for i in 0..n { for j in 0..d.p { fitted[i] = fitted[i] + d.q[i * d.p + j] * gamma[j] } }
 
         // Starting value: the smaller of two rough estimates.
         let variance: f64 = 0.0
         let rough: f64 = 0.0
         for i in 0..n {
             variance = variance + (normal[i] - mean) * (normal[i] - mean)
-            let m: f64 = std.f64.max(1.0, group_mean[g.of[i]])
+            let m: f64 = std.f64.max(1.0, fitted[i])
             rough = rough + ((normal[i] - m) * (normal[i] - m) - m) / (m * m)
-            mu[i] = std.f64.max(0.5, group_mean[g.of[i]] * factors[i])
         }
         variance = variance / (n - 1).to_f64()
-        rough = std.f64.max(rough / (n - groups).to_f64(), 0.0)
+        rough = std.f64.max(rough / (n - d.p).to_f64(), 0.0)
         let moments: f64 = (variance - inverse_factor * mean) / (mean * mean)
         let start: f64 = std.f64.min(std.f64.max(MIN_DISP, std.f64.min(rough, moments)), top)
 
-        let s: Search = search(std.f64.ln(start), y, mu, g, .None)
+        // With one coefficient per cell the least squares fit is the model fit; otherwise fit it.
+        if d.cells == d.p {
+            for i in 0..n { mu[i] = std.f64.max(0.5, fitted[i] * factors[i]) }
+        } else {
+            let first = deseq2.wald.fit_gene(y, factors, start, d)
+            for i in 0..n { mu[i] = std.f64.max(0.5, first.mu[i]) }
+        }
+
+        let s: Search = search(std.f64.ln(start), y, mu, d, .None)
         let estimate: f64 = std.f64.min(std.f64.exp(s.log_alpha), top)
         if s.last < s.first + std.f64.abs(s.first) / 1000000.0 { estimate = start }
         let settled: bool = s.iterations < MAX_ITER && s.iterations != 1
-        if !settled && estimate > MIN_DISP * 10.0 { estimate = grid_search(y, mu, g, .None) }
+        if !settled && estimate > MIN_DISP * 10.0 { estimate = grid_search(y, mu, d, .None) }
         out.dispersion.push(std.f64.min(std.f64.max(estimate, MIN_DISP), top))
         out.iterations.push(s.iterations)
         for i in 0..n { out.mu.push(mu[i]) }
@@ -345,17 +344,23 @@ pub fn Trend.for_means(t: Trend, w: GeneWise) -> Trend {
 }
 
 /// Stage 3: pulls each gene-wise dispersion toward the trend, except for clear outliers.
-pub fn shrink(c: deseq2.counts.Counts, g: deseq2.groups.Groups, w: GeneWise, t: Trend) -> Final fails { BadDesign } {
-    let n: u64 = c.samples.len()
-    if n <= g.names.len() + 3 {
-        fail BadDesign { reason: "too few replicates: needs at least 4 more samples than groups" }
+pub fn shrink(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend) -> Final {
+    let spare: u64 = d.n - d.p
+    if spare <= 3 {
+        let residuals: Vec<f64> = Vec.new<f64>()
+        for i in 0..t.fitted.len() {
+            if w.dispersion[i] >= 100.0 * MIN_DISP {
+                residuals.push(std.f64.ln(w.dispersion[i]) - std.f64.ln(t.fitted[i]))
+            }
+        }
+        return shrink_with(c, d, w, t, deseq2.small_study.prior_variance(residuals, spare))
     }
-    let expected: f64 = deseq2.special.trigamma((n - g.names.len()).to_f64() / 2.0)
-    shrink_with(c, g, w, t, std.f64.max(t.spread - expected, 0.25))
+    let expected: f64 = deseq2.special.trigamma(spare.to_f64() / 2.0)
+    shrink_with(c, d, w, t, std.f64.max(t.spread - expected, 0.25))
 }
 
 /// `shrink` with a prior variance that is already known.
-pub fn shrink_with(c: deseq2.counts.Counts, g: deseq2.groups.Groups, w: GeneWise, t: Trend, prior_variance: f64) -> Final {
+pub fn shrink_with(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend, prior_variance: f64) -> Final {
     let n: u64 = c.samples.len()
     let top: f64 = max_disp(n)
     let cutoff: f64 = 2.0 * std.f64.sqrt(t.spread)
@@ -383,8 +388,8 @@ pub fn shrink_with(c: deseq2.counts.Counts, g: deseq2.groups.Groups, w: GeneWise
         let fitted: f64 = t.fitted[gene]
         let prior: Option<Prior> = .Some(Prior { mean: std.f64.ln(fitted), variance: prior_variance })
         let start: f64 = if own > 0.1 * fitted { own } else { fitted }
-        let s: Search = search(std.f64.ln(start), y, mu, g, prior)
-        let map: f64 = if s.iterations < MAX_ITER { std.f64.exp(s.log_alpha) } else { grid_search(y, mu, g, prior) }
+        let s: Search = search(std.f64.ln(start), y, mu, d, prior)
+        let map: f64 = if s.iterations < MAX_ITER { std.f64.exp(s.log_alpha) } else { grid_search(y, mu, d, prior) }
         map = std.f64.min(std.f64.max(map, MIN_DISP), top)
         let outlier: bool = std.f64.ln(own) > std.f64.ln(fitted) + cutoff
         out.dispersion.push(if outlier { own } else { map })

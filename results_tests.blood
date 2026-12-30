@@ -25,10 +25,10 @@ test "model fit and Cook's distances match R" {
         let (c, g) = deseq2.dispersion_checks.read_input()?
         let factors = deseq2.size_factors.estimate(c)?
         let own = deseq2.dispersion.gene_wise(c, factors, g)?
-        let last = deseq2.dispersion.shrink(c, g, own, deseq2.dispersion.fit_trend(own)?)?
+        let last = deseq2.dispersion.shrink(c, g, own, deseq2.dispersion.fit_trend(own)?)
         let fit = deseq2.wald.fit(c, factors, g, last.dispersion)
         let distances = deseq2.outliers.cooks(c, factors, g, fit)
-        let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_group_of(g, 3))
+        let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_cell_of(g, 3))
 
         let want = table("5_wald_test.tsv")?
         let intercept = column(want, "Intercept")
@@ -96,7 +96,7 @@ test "final results match R" {
 test "results with replaced outliers match R" {
     provide { std.sys.Host } {
         let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/replace_input.tsv")?)?
-        let g = deseq2.groups.parse_tsv(std.sys.Fs.read_text("testdata/replace_samples.tsv")?, c.samples)?
+        let g = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/replace_samples.tsv")?, c.samples, "")?
         let r = deseq2.results.run(c, g)?
         let want = table("7_replaced_results.tsv")?
         check(r, want, 800, 1e-5)
@@ -148,7 +148,6 @@ test "normal p-values" {
 
 test "a single group is refused" {
     let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t10\t20\ng2\t3\t6\n")?
-    let g = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\tx\n", c.samples)?
-    let r: Option<deseq2.results.Results> = try deseq2.results.run(c, g)
-    assert r.is_none()
+    let d: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\tx\n", c.samples, "")
+    assert d.is_none()
 }

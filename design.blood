@@ -1,0 +1,242 @@
+// The design: which factors describe each sample, as in DESeq2's `~ batch + condition`.
+namespace deseq2.design
+
+const RIDGE: f64 = 1e-6 / (0.6931471805599453 * 0.6931471805599453)
+
+/// The samples or factors cannot support the analysis.
+pub struct BadDesign { reason: str }
+
+/// The model matrix `x` (samples by coefficients, row by row) with an intercept first and R's
+/// treatment coding: one column per level of a factor except its first, or one per number.
+/// Fits use the orthonormal basis `q`, where `x = q r`, so awkward scales do no harm.
+pub struct Design {
+    n: u64,
+    p: u64,
+    x: Vec<f64>,
+    q: Vec<f64>,
+    r_inverse: Vec<f64>,
+    /// `ln det(x'x)`.
+    log_det: f64,
+    /// DESeq2's tiny ridge penalty on the coefficients, expressed in the basis `q`.
+    ridge: Vec<f64>,
+    /// Samples with identical rows of `x` share a cell.
+    cell_of: Vec<u64>,
+    cells: u64,
+    /// One factor with exactly two levels.
+    two_groups: bool,
+    /// What the last coefficient means.
+    compared: str,
+}
+
+/// Builds the design from a tab-separated table: a header line, then one line per sample, named in
+/// the first column and in the same order as `samples`. `formula` lists columns, as in
+/// `batch + condition`; the last one is compared. Columns hold categories unless written as
+/// `number(age)`. An empty formula means the second column.
+pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { deseq2.counts.BadTable, BadDesign } {
+    let rows: Vec<Vec<str>> = Vec.new<Vec<str>>()
+    let header: Vec<str> = Vec.new<str>()
+    let line_no: u64 = 0
+    let lines = text.lines()
+    for line in lines {
+        line_no = line_no + 1
+        if line_no == 1 {
+            header = line.split("\t")
+            if header.len() < 2 { fail deseq2.counts.BadTable { line: 1, reason: "needs a sample column and at least one factor" } }
+            continue
+        }
+        if line.is_empty() { continue }
+        let cells = line.split("\t")
+        if cells.len() != header.len() { fail deseq2.counts.BadTable { line: line_no, reason: "wrong number of columns" } }
+        if rows.len() >= samples.len() || cells[0] != samples[rows.len()] {
+            fail deseq2.counts.BadTable { line: line_no, reason: "samples must match the count table's columns, in order" }
+        }
+        rows.push(move cells)
+    }
+    if rows.len() != samples.len() {
+        fail deseq2.counts.BadTable { line: line_no, reason: "a sample in the count table is missing" }
+    }
+
+    let terms: Vec<str> = if formula.trim().is_empty() { [header[1].clone()] } else { formula.replace("~", "").split("+") }
+    let n: u64 = rows.len()
+    let columns: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
+    let seen: Vec<str> = Vec.new<str>()
+    let compared: str = ""
+    let two_groups: bool = false
+    for term in terms {
+        let name: str = term.trim()
+        let numeric: bool = name.starts_with("number(") && name.ends_with(")")
+        if numeric { name = name.replace("number(", "").replace(")", "").trim() }
+        let at: u64 = 0
+        for i in 1..header.len() { if header[i] == name { at = i } }
+        if at == 0 { fail BadDesign { reason: "the sample table has no factor column called '$name'" } }
+        if seen.contains(name) { fail BadDesign { reason: "'$name' is in the design twice" } }
+        for row in rows {
+            if row[at].is_empty() || row[at] == "NA" { fail BadDesign { reason: "'$name' has a missing value" } }
+        }
+        two_groups = false
+        if numeric {
+            let column: Vec<f64> = Vec.with_capacity<f64>(n)
+            for row in rows {
+                let v: f64 = std.num.parse_f64(row[at]) catch {
+                    _ => fail BadDesign { reason: "'$name' has a value that is not a number" }
+                }
+                if !std.f64.is_finite(v) { fail BadDesign { reason: "'$name' has a value that is not a number" } }
+                column.push(v)
+            }
+            columns.push(move column)
+            compared = "each unit of $name"
+        } else {
+            let levels: Vec<str> = Vec.new<str>()
+            for row in rows { if !levels.contains(row[at]) { levels.push(row[at].clone()) } }
+            if levels.len() < 2 { fail BadDesign { reason: "'$name' is the same for every sample" } }
+            for k in 1..levels.len() {
+                let column: Vec<f64> = Vec.with_capacity<f64>(n)
+                for row in rows { column.push(if row[at] == levels[k] { 1.0 } else { 0.0 }) }
+                columns.push(move column)
+            }
+            compared = "$name ${levels[levels.len() - 1]} with ${levels[0]}"
+            two_groups = levels.len() == 2 && terms.len() == 1
+        }
+        seen.push(name.clone())
+    }
+    from_columns(columns, two_groups, compared)?
+}
+
+/// Finishes a design from the columns of its model matrix.
+fn from_columns(columns: Vec<Vec<f64>>, two_groups: bool, compared: str) -> Design fails { BadDesign } {
+    let p: u64 = columns.len()
+    let n: u64 = columns[0].len()
+    if n <= p { fail BadDesign { reason: "no replicates: there are as many coefficients as samples" } }
+    let x: Vec<f64> = Vec.filled<f64>(n * p, 0.0)
+    for j in 0..p { for i in 0..n { x[i * p + j] = columns[j][i] } }
+
+    // Gram-Schmidt, twice over for accuracy.
+    let q: Vec<f64> = x.clone()
+    let r: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    let log_det: f64 = 0.0
+    for j in 0..p {
+        let before: f64 = 0.0
+        for i in 0..n { before = before + q[i * p + j] * q[i * p + j] }
+        for pass in 0..2u64 {
+            for k in 0..j {
+                let dot: f64 = 0.0
+                for i in 0..n { dot = dot + q[i * p + k] * q[i * p + j] }
+                for i in 0..n { q[i * p + j] = q[i * p + j] - dot * q[i * p + k] }
+                r[k * p + j] = r[k * p + j] + dot
+            }
+        }
+        let after: f64 = 0.0
+        for i in 0..n { after = after + q[i * p + j] * q[i * p + j] }
+        if std.f64.sqrt(after) <= 0.0000001 * std.f64.sqrt(before) {
+            fail BadDesign { reason: "the factors overlap completely, so their effects cannot be told apart" }
+        }
+        let norm: f64 = std.f64.sqrt(after)
+        r[j * p + j] = norm
+        for i in 0..n { q[i * p + j] = q[i * p + j] / norm }
+        log_det = log_det + 2.0 * std.f64.ln(norm)
+    }
+    let r_inverse: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    for j in 0..p {
+        r_inverse[j * p + j] = 1.0 / r[j * p + j]
+        for back in 0..j {
+            let i: u64 = j - 1 - back
+            let sum: f64 = 0.0
+            for k in (i + 1)..=j { sum = sum + r[i * p + k] * r_inverse[k * p + j] }
+            r_inverse[i * p + j] = -sum / r[i * p + i]
+        }
+    }
+    let ridge: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    for i in 0..p { for j in 0..p { for k in 0..p {
+        ridge[i * p + j] = ridge[i * p + j] + RIDGE * r_inverse[k * p + i] * r_inverse[k * p + j]
+    } } }
+
+    let cell_of: Vec<u64> = Vec.with_capacity<u64>(n)
+    let first: Vec<u64> = Vec.new<u64>()
+    for i in 0..n {
+        let found: u64 = first.len()
+        for c in 0..first.len() {
+            let equal: bool = true
+            for j in 0..p { if x[first[c] * p + j] != x[i * p + j] { equal = false } }
+            if equal { found = c }
+        }
+        if found == first.len() { first.push(i) }
+        cell_of.push(found)
+    }
+    Design { n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), two_groups, compared: compared.clone() }
+}
+
+/// Coefficients in the original coding from ones in the basis `q`.
+pub fn Design.coefficients(d: Design, gamma: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
+    for i in 0..d.p { for j in i..d.p { out[i] = out[i] + d.r_inverse[i * d.p + j] * gamma[j] } }
+    out
+}
+
+/// `x[sample] . beta`.
+pub fn Design.predict(d: Design, sample: u64, beta: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for j in 0..d.p { sum = sum + d.x[sample * d.p + j] * beta[j] }
+    sum
+}
+
+/// `q' v`.
+pub fn Design.project(d: Design, v: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
+    for i in 0..d.n { for j in 0..d.p { out[j] = out[j] + d.q[i * d.p + j] * v[i] } }
+    out
+}
+
+/// `q' diag(w) q`, a full symmetric matrix.
+pub fn Design.weighted(d: Design, w: [f64]) -> Vec<f64> {
+    let p: u64 = d.p
+    let out: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    for i in 0..d.n {
+        for j in 0..p {
+            let wq: f64 = w[i] * d.q[i * p + j]
+            for k in 0..=j { out[j * p + k] = out[j * p + k] + wq * d.q[i * p + k] }
+        }
+    }
+    for j in 0..p { for k in 0..j { out[k * p + j] = out[j * p + k] } }
+    out
+}
+
+/// Lower Cholesky factor of a symmetric matrix; NaN where it is not positive definite.
+pub fn cholesky(a: Vec<f64>, p: u64) -> Vec<f64> {
+    let l: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    for j in 0..p {
+        for i in j..p {
+            let sum: f64 = a[i * p + j]
+            for k in 0..j { sum = sum - l[i * p + k] * l[j * p + k] }
+            l[i * p + j] = if i == j { std.f64.sqrt(sum) } else { sum / l[j * p + j] }
+        }
+    }
+    l
+}
+
+/// Solves `L L' z = b`.
+pub fn cholesky_solve(l: Vec<f64>, b: Vec<f64>) -> Vec<f64> {
+    let p: u64 = b.len()
+    let z: Vec<f64> = b.clone()
+    for i in 0..p {
+        for k in 0..i { z[i] = z[i] - l[i * p + k] * z[k] }
+        z[i] = z[i] / l[i * p + i]
+    }
+    for back in 0..p {
+        let i: u64 = p - 1 - back
+        for k in (i + 1)..p { z[i] = z[i] - l[k * p + i] * z[k] }
+        z[i] = z[i] / l[i * p + i]
+    }
+    z
+}
+
+/// Inverse of `L L'`.
+pub fn cholesky_inverse(l: Vec<f64>, p: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+    for j in 0..p {
+        let unit: Vec<f64> = Vec.filled<f64>(p, 0.0)
+        unit[j] = 1.0
+        let z = cholesky_solve(l, unit)
+        for i in 0..p { out[i * p + j] = z[i] }
+    }
+    out
+}

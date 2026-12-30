@@ -1,11 +1,11 @@
 // The whole analysis, equivalent to `results(DESeq(dds))` in DESeq2 (LGPL >= 3) with default
-// settings and a design of one grouping factor.
+// settings.
 namespace deseq2.results
 
-/// Outliers are replaced only in groups with at least this many samples.
+/// Outliers are replaced only where at least this many samples have the same factors.
 const REPLACE_FROM: u64 = 7
 
-/// One value per gene; NaN is R's NA. Compares the last group with the first.
+/// One value per gene; NaN is R's NA. Fold changes are for the last coefficient of the design.
 pub struct Results {
     base_mean: Vec<f64>,
     log2_fold_change: Vec<f64>,
@@ -31,20 +31,19 @@ fn keeps_p_value(c: deseq2.counts.Counts, distances: Vec<f64>, gene: u64) -> boo
     larger >= 3
 }
 
-pub fn run(c: deseq2.counts.Counts, g: deseq2.groups.Groups) -> Results fails {
-    deseq2.size_factors.NoUsableGenes, deseq2.dispersion.BadDesign, deseq2.dispersion.TrendNotCaptured
+pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
+    deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     let n: u64 = c.samples.len()
-    let p: u64 = g.names.len()
-    if p < 2 { fail deseq2.dispersion.BadDesign { reason: "needs at least two groups to compare" } }
+    let p: u64 = d.p
     let factors = deseq2.size_factors.estimate(c)?
-    let own = deseq2.dispersion.gene_wise(c, factors, g)?
+    let own = deseq2.dispersion.gene_wise(c, factors, d)?
     let trend = deseq2.dispersion.fit_trend(own)?
-    let last = deseq2.dispersion.shrink(c, g, own, trend)?
-    let fit = deseq2.wald.fit(c, factors, g, last.dispersion)
-    let distances = deseq2.outliers.cooks(c, factors, g, fit)
+    let last = deseq2.dispersion.shrink(c, d, own, trend)
+    let fit = deseq2.wald.fit(c, factors, d, last.dispersion)
+    let distances = deseq2.outliers.cooks(c, factors, d, fit)
     let cutoff: f64 = deseq2.special.f_quantile(0.99, p.to_f64(), (n - p).to_f64())
-    let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_group_of(g, 3))
+    let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_cell_of(d, 3))
 
     let genes: u64 = c.genes.len()
     let base_mean: Vec<f64> = own.base_mean.clone()
@@ -57,7 +56,7 @@ pub fn run(c: deseq2.counts.Counts, g: deseq2.groups.Groups) -> Results fails {
     }
 
     // Replace outlying counts and refit those genes, keeping the trend and prior.
-    let replaceable = deseq2.outliers.in_group_of(g, REPLACE_FROM)
+    let replaceable = deseq2.outliers.in_cell_of(d, REPLACE_FROM)
     let flagged: Vec<u64> = Vec.new<u64>()
     if replaceable.contains(true) {
         for gene in 0..genes {
@@ -69,9 +68,9 @@ pub fn run(c: deseq2.counts.Counts, g: deseq2.groups.Groups) -> Results fails {
     let refitted: u64 = 0
     if !flagged.is_empty() {
         let sub = deseq2.outliers.replace(c, factors, distances, cutoff, flagged, replaceable)
-        let sub_own = deseq2.dispersion.gene_wise(sub, factors, g)?
-        let sub_last = deseq2.dispersion.shrink_with(sub, g, sub_own, trend.for_means(sub_own), last.prior_variance)
-        let sub_fit = deseq2.wald.fit(sub, factors, g, sub_last.dispersion)
+        let sub_own = deseq2.dispersion.gene_wise(sub, factors, d)?
+        let sub_last = deseq2.dispersion.shrink_with(sub, d, sub_own, trend.for_means(sub_own), last.prior_variance)
+        let sub_fit = deseq2.wald.fit(sub, factors, d, sub_last.dispersion)
         for j in 0..flagged.len() {
             let gene: u64 = flagged[j]
             base_mean[gene] = sub_own.base_mean[j]
@@ -87,7 +86,7 @@ pub fn run(c: deseq2.counts.Counts, g: deseq2.groups.Groups) -> Results fails {
             if replaceable.contains(false) {
                 let remaining: Vec<f64> = distances.clone()
                 for k in 0..remaining.len() { if replaceable[k % n] && !std.f64.is_nan(remaining[k]) { remaining[k] = 0.0 } }
-                worst = deseq2.outliers.largest(remaining, deseq2.outliers.in_group_of(g, 3))
+                worst = deseq2.outliers.largest(remaining, deseq2.outliers.in_cell_of(d, 3))
             } else {
                 worst = Vec.filled<f64>(genes, std.f64.NAN)
             }
@@ -98,7 +97,7 @@ pub fn run(c: deseq2.counts.Counts, g: deseq2.groups.Groups) -> Results fails {
     let pvalue: Vec<f64> = Vec.with_capacity<f64>(genes)
     for gene in 0..genes {
         let z: f64 = change[gene] / se[gene]
-        let outlier: bool = worst[gene] > cutoff && !(p == 2 && keeps_p_value(c, distances, gene))
+        let outlier: bool = worst[gene] > cutoff && !(d.two_groups && keeps_p_value(c, distances, gene))
         stat.push(z)
         pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else { deseq2.special.normal_two_sided(z) })
     }

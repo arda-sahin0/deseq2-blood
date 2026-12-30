@@ -2,17 +2,17 @@
 // robustMethodOfMomentsDisp and replaceOutliers.
 namespace deseq2.outliers
 
-fn group_sizes(g: deseq2.groups.Groups) -> Vec<u64> {
-    let size: Vec<u64> = Vec.filled<u64>(g.names.len(), 0)
-    for k in g.of { size[k] = size[k] + 1 }
+fn cell_sizes(d: deseq2.design.Design) -> Vec<u64> {
+    let size: Vec<u64> = Vec.filled<u64>(d.cells, 0)
+    for k in d.cell_of { size[k] = size[k] + 1 }
     size
 }
 
-/// For each sample, whether its group has at least `least` samples.
-pub fn in_group_of(g: deseq2.groups.Groups, least: u64) -> Vec<bool> {
-    let size = group_sizes(g)
-    let out: Vec<bool> = Vec.with_capacity<bool>(g.of.len())
-    for k in g.of { out.push(size[k] >= least) }
+/// For each sample, whether at least `least` samples (itself included) have the same factors.
+pub fn in_cell_of(d: deseq2.design.Design, least: u64) -> Vec<bool> {
+    let size = cell_sizes(d)
+    let out: Vec<bool> = Vec.with_capacity<bool>(d.cell_of.len())
+    for k in d.cell_of { out.push(size[k] >= least) }
     out
 }
 
@@ -33,14 +33,14 @@ fn trimmed_variance(x: Vec<f64>, trim: f64, scale: f64) -> f64 {
     scale * trimmed_mean(move squares, trim)
 }
 
-/// Variance that a single extreme count cannot inflate: the largest one among groups of 3 or
-/// more, or one for all samples when no group is that large.
-fn robust_variance(normal: Vec<f64>, g: deseq2.groups.Groups, size: Vec<u64>) -> f64 {
+/// Variance that a single extreme count cannot inflate: the largest one among cells of 3 or
+/// more samples, or one for all samples when no cell is that large.
+fn robust_variance(normal: Vec<f64>, d: deseq2.design.Design, size: Vec<u64>) -> f64 {
     let largest: f64 = std.f64.NEG_INFINITY
     for k in 0..size.len() {
         if size[k] < 3 { continue }
         let x: Vec<f64> = Vec.with_capacity<f64>(size[k])
-        for i in 0..normal.len() { if g.of[i] == k { x.push(normal[i]) } }
+        for i in 0..normal.len() { if d.cell_of[i] == k { x.push(normal[i]) } }
         let v: f64 = if size[k] <= 3 {
             trimmed_variance(x, 1.0 / 3.0, 2.04)
         } else if size[k] <= 23 {
@@ -54,9 +54,9 @@ fn robust_variance(normal: Vec<f64>, g: deseq2.groups.Groups, size: Vec<u64>) ->
 }
 
 /// Cook's distance of every count, one row per gene, one column per sample.
-pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Groups, f: deseq2.wald.Fit) -> Vec<f64> {
+pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit) -> Vec<f64> {
     let n: u64 = c.samples.len()
-    let size = group_sizes(g)
+    let size = cell_sizes(d)
     let out: Vec<f64> = Vec.with_capacity<f64>(f.mu.len())
     for gene in 0..c.genes.len() {
         let normal: Vec<f64> = Vec.with_capacity<f64>(n)
@@ -66,12 +66,12 @@ pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Groups
             sum = sum + normal[i]
         }
         let m: f64 = sum / n.to_f64()
-        let alpha: f64 = std.f64.max((robust_variance(normal, g, size) - m) / (m * m), 0.04)
+        let alpha: f64 = std.f64.max((robust_variance(normal, d, size) - m) / (m * m), 0.04)
         for i in 0..n {
             let mu: f64 = f.mu[gene * n + i]
             let h: f64 = f.hat[gene * n + i]
             let r: f64 = c.at(gene, i).to_f64() - mu
-            out.push(r * r / (mu + alpha * mu * mu) / g.names.len().to_f64() * h / ((1.0 - h) * (1.0 - h)))
+            out.push(r * r / (mu + alpha * mu * mu) / d.p.to_f64() * h / ((1.0 - h) * (1.0 - h)))
         }
     }
     out

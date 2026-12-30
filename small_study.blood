@@ -1,0 +1,118 @@
+// The prior variance of the dispersions when there are only 1 to 3 more samples than coefficients.
+// DESeq2 picks the variance whose simulated residuals look most like the observed ones.
+namespace deseq2.small_study
+
+const BINS: u64 = 40
+const GRID: u64 = 200
+const NEAREST: u64 = 40
+
+/// Shares of values in 40 bins of width 1/2 from -10 to 10, per unit, as in R's `hist`.
+fn density(values: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled<f64>(BINS, 0.0)
+    let used: f64 = 0.0
+    for v in values {
+        if v > -10.0 && v < 10.0 {
+            // R puts a value on a break, give or take 5e-8, in the lower bin.
+            let bin: f64 = std.f64.max(std.f64.ceil((v + 10.0 - 0.00000005) / 0.5) - 1.0, 0.0)
+            for b in 0..BINS { if b.to_f64() == bin { out[b] = out[b] + 1.0 } }
+            used = used + 1.0
+        }
+    }
+    for b in 0..BINS { out[b] = out[b] / (used * 0.5) }
+    out
+}
+
+/// How badly `simulated` describes `observed`: a Kullback-Leibler divergence.
+fn divergence(observed: Vec<f64>, simulated: Vec<f64>) -> f64 {
+    let small: f64 = std.f64.INFINITY
+    for b in 0..BINS {
+        if observed[b] > 0.0 { small = std.f64.min(small, observed[b]) }
+        if simulated[b] > 0.0 { small = std.f64.min(small, simulated[b]) }
+    }
+    let sum: f64 = 0.0
+    for b in 0..BINS {
+        sum = sum + observed[b] * (std.f64.ln(observed[b] + small) - std.f64.ln(simulated[b] + small))
+    }
+    sum
+}
+
+fn grid(i: u64) -> f64 { 8.0 * i.to_f64() / 199.0 }
+
+/// Value and slope at `at` of a quadratic fitted to the 40 nearest grid points, tricube weighted.
+fn local_fit(at: f64, y: Vec<f64>) -> (f64, f64) {
+    let from: u64 = 0
+    while from + NEAREST < GRID && at - grid(from) > grid(from + NEAREST) - at { from = from + 1 }
+    let width: f64 = std.f64.max(at - grid(from), grid(from + NEAREST - 1) - at)
+    // Normal equations in (x - at) / width, by moments.
+    let a: Vec<f64> = Vec.filled<f64>(9, 0.0)
+    let b: Vec<f64> = Vec.filled<f64>(3, 0.0)
+    for i in from..from + NEAREST {
+        let u: f64 = (grid(i) - at) / width
+        let r: f64 = std.f64.abs(u)
+        if r >= 0.999 { continue }
+        let t: f64 = 1.0 - r * r * r
+        let w: f64 = if r <= 0.001 { 1.0 } else { t * t * t }
+        let powers: Vec<f64> = [1.0, u, u * u]
+        for j in 0..3u64 {
+            for k in 0..3u64 { a[j * 3 + k] = a[j * 3 + k] + w * powers[j] * powers[k] }
+            b[j] = b[j] + w * powers[j] * y[i]
+        }
+    }
+    let z = deseq2.design.cholesky_solve(deseq2.design.cholesky(a, 3), b)
+    (z[0], z[1] / width)
+}
+
+/// The prior variance for the log residuals around the trend, with `spare` (1 to 3) more samples
+/// than coefficients.
+pub fn prior_variance(residuals: Vec<f64>, spare: u64) -> f64 {
+    let observed = density(residuals)
+    let score: Vec<f64> = Vec.with_capacity<f64>(GRID)
+    let table = deseq2.small_study_tables.counts(spare)
+    let lines = table.lines()
+    for line in lines {
+        let simulated: Vec<f64> = Vec.with_capacity<f64>(BINS)
+        let total: f64 = 0.0
+        for cell in line.split(" ") {
+            let v: f64 = std.num.parse_f64(cell) catch { _ => 0.0 }
+            simulated.push(v)
+            total = total + v
+        }
+        for b in 0..BINS { simulated[b] = simulated[b] / (total * 0.5) }
+        score.push(divergence(observed, simulated))
+    }
+
+    // R's `loess(span = 0.2)`: local fits at these points of the grid and just outside its ends,
+    // joined by cubics. The points are where R's k-d tree splits 200 even points.
+    let splits: Vec<u64> = [
+        6, 12, 18, 24, 31, 37, 43, 49, 56, 62, 68, 74, 81, 87, 93, 99,
+        106, 112, 118, 124, 131, 137, 143, 149, 156, 162, 168, 174, 181, 187, 193,
+    ]
+    let knots: Vec<f64> = [-0.04]
+    for s in splits { knots.push(grid(s)) }
+    knots.push(8.04)
+    let value: Vec<f64> = Vec.new<f64>()
+    let slope: Vec<f64> = Vec.new<f64>()
+    for k in knots {
+        let (v, s): (f64, f64) = local_fit(k, score)
+        value.push(v)
+        slope.push(s)
+    }
+
+    let best: f64 = std.f64.INFINITY
+    let at: f64 = 0.0
+    let left: u64 = 0
+    for i in 0..1000u64 {
+        let x: f64 = 8.0 * i.to_f64() / 999.0
+        while knots[left + 1] < x { left = left + 1 }
+        let gap: f64 = knots[left + 1] - knots[left]
+        let h: f64 = (x - knots[left]) / gap
+        let g: f64 = 1.0 - h
+        let smooth: f64 = g * g * (1.0 + 2.0 * h) * value[left] + h * h * (3.0 - 2.0 * h) * value[left + 1]
+            + gap * h * g * (g * slope[left] - h * slope[left + 1])
+        if smooth < best {
+            best = smooth
+            at = x
+        }
+    }
+    std.f64.max(at, 0.25)
+}

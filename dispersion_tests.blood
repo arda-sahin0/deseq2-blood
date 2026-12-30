@@ -23,11 +23,11 @@ fn same(got: f64, want: str, tol: f64) -> bool {
     std.f64.abs(got - w) <= tol * std.f64.abs(w)
 }
 
-fn read_input() -> (deseq2.counts.Counts, deseq2.groups.Groups) needs { std.sys.Fs } fails {
-    std.sys.IoError, std.Malformed, deseq2.counts.BadTable
+fn read_input() -> (deseq2.counts.Counts, deseq2.design.Design) needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.design.BadDesign
 } {
     let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_input.tsv")?)?
-    let g = deseq2.groups.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_samples.tsv")?, c.samples)?
+    let g = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_samples.tsv")?, c.samples, "")?
     (move c, move g)
 }
 
@@ -37,7 +37,7 @@ test "every dispersion stage matches R" {
         let factors = deseq2.size_factors.estimate(c)?
         let own = deseq2.dispersion.gene_wise(c, factors, g)?
         let trend = deseq2.dispersion.fit_trend(own)?
-        let last = deseq2.dispersion.shrink(c, g, own, trend)?
+        let last = deseq2.dispersion.shrink(c, g, own, trend)
 
         let table = std.sys.Fs.read_text("testdata/deseq2/4_dispersion_final.tsv")?
         let base_mean = column(table, "baseMean")
@@ -86,24 +86,34 @@ test "expected counts match R" {
 test "designs without enough replicates are refused" {
     let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t10\t20\t14\t9\ng2\t3\t6\t30\t2\n")?
     let factors: Vec<f64> = [1.0, 1.0, 1.0, 1.0]
-    let alone = deseq2.groups.parse_tsv("sample\tgroup\na\tw\nb\tx\nc\ty\nd\tz\n", c.samples)?
-    let none = try deseq2.dispersion.gene_wise(c, factors, alone)
-    assert none.is_err()
-    let pairs = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples)?
+    let alone: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tw\nb\tx\nc\ty\nd\tz\n", c.samples, "")
+    assert alone.is_none()
+    let pairs = deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
     let own = deseq2.dispersion.gene_wise(c, factors, pairs)?
     let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, fitted: [0.2, 0.2], spread: 1.0 }
-    let few = try deseq2.dispersion.shrink(c, pairs, own, trend)
-    assert few.is_err()
+    let few = deseq2.dispersion.shrink(c, pairs, own, trend)
+    assert few.prior_variance >= 0.25
 }
 
 test "sample tables must match the counts" {
-    let samples: Vec<str> = ["a", "b"]
-    let good = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\ty\n", samples)?
-    assert good.names.len() == 2
-    let swapped = try deseq2.groups.parse_tsv("sample\tgroup\nb\ty\na\tx\n", samples)
-    assert swapped.is_err()
-    let missing = try deseq2.groups.parse_tsv("sample\tgroup\na\tx\n", samples)
-    assert missing.is_err()
-    let extra = try deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\ty\nc\ty\n", samples)
-    assert extra.is_err()
+    let samples: Vec<str> = ["a", "b", "c"]
+    let good = deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\ty\nc\ty\n", samples, "")?
+    assert good.n == 3
+    assert good.p == 2
+    let swapped: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\nb\ty\na\tx\nc\ty\n", samples, "")
+    assert swapped.is_none()
+    let missing: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\ty\n", samples, "")
+    assert missing.is_none()
+    let extra: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\ty\nc\ty\nd\ty\n", samples, "")
+    assert extra.is_none()
+}
+
+test "search progress is judged relative to the full likelihood" {
+    // A gene of the Bottomly study (ReCount project) where the constant part of the Cox-Reid term
+    // decides whether DESeq2 keeps its starting value. The expected value is R's.
+    let c = deseq2.counts.parse_tsv("gene\ts0\ts1\ts2\ts3\ts4\ts5\ts6\ts7\ts8\ts9\ts10\ts11\ts12\ts13\ts14\ts15\ts16\ts17\ts18\ts19\ts20\nENSMUSG00000022076\t87\t267\t140\t338\t132\t300\t183\t208\t123\t94\t60\t53\t55\t39\t144\t132\t92\t57\t99\t67\t116\n")?
+    let factors: Vec<f64> = [0.643929, 1.345354, 0.578484, 1.42953, 0.635512, 1.52395, 0.793338, 1.127189, 1.077228, 0.898447, 0.888634, 1.025515, 0.798729, 0.779562, 1.616193, 0.988189, 1.572016, 0.755782, 1.592216, 0.826407, 1.471514]
+    let d = deseq2.design.parse_tsv("sample\tgroup\ns0\tx\ns1\tx\ns2\tx\ns3\tx\ns4\tx\ns5\tx\ns6\tx\ns7\tx\ns8\tx\ns9\tx\ns10\ty\ns11\ty\ns12\ty\ns13\ty\ns14\ty\ns15\ty\ns16\ty\ns17\ty\ns18\ty\ns19\ty\ns20\ty\n", c.samples, "")?
+    let own = deseq2.dispersion.gene_wise(c, factors, d)?
+    assert same(own.dispersion[0], "0.075660939408860581", 1e-6)
 }
