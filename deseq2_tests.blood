@@ -1,0 +1,68 @@
+namespace deseq2.checks
+
+/// `|got - want|` within `tol`, scaled by `|want|` once that is above 1.
+fn close(got: f64, want: f64, tol: f64) -> bool {
+    std.f64.abs(got - want) <= tol * std.f64.max(1.0, std.f64.abs(want))
+}
+
+test "size factors match a hand-worked table" {
+    // Sample b is exactly twice a; the zero row is left out. Factors: 1/sqrt(2) and sqrt(2).
+    let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t10\t20\ng2\t3\t6\ng3\t0\t500\ng4\t7\t14\n")?
+    let f = deseq2.size_factors.estimate(c)?
+    assert f.len() == 2
+    assert close(f[0], 0.7071067811865476, 1e-14)
+    assert close(f[1], 1.4142135623730951, 1e-14)
+}
+
+test "median averages the middle pair" {
+    assert deseq2.size_factors.median([4.0, 1.0, 3.0, 2.0]) == 2.5
+    assert deseq2.size_factors.median([9.0, 1.0, 5.0]) == 5.0
+}
+
+test "all genes with zeros is refused" {
+    let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t0\t20\ng2\t3\t0\n")?
+    let r = try deseq2.size_factors.estimate(c)
+    assert r.is_err()
+}
+
+test "bad tables are refused" {
+    let negative = try deseq2.counts.parse_tsv("gene\ta\ng1\t-4\n")
+    assert negative.is_err()
+    let decimal = try deseq2.counts.parse_tsv("gene\ta\ng1\t1.5\n")
+    assert decimal.is_err()
+    let short = try deseq2.counts.parse_tsv("gene\ta\tb\ng1\t1\n")
+    assert short.is_err()
+    let empty = try deseq2.counts.parse_tsv("gene\ta\n")
+    assert empty.is_err()
+}
+
+test "size factors match the reference data" {
+    let c = deseq2.counts.parse_tsv(deseq2.reference_data.counts())?
+    let f = deseq2.size_factors.estimate(c)?
+    let want = deseq2.reference_data.size_factors().trim().split("\n")
+    assert c.genes.len() == 400
+    assert want.len() == 12
+    assert f.len() == want.len()
+    for i in 0..f.len() { assert close(f[i], std.num.parse_f64(want[i])?, 1e-13) }
+}
+
+test "special functions match the reference data" {
+    let rows = deseq2.reference_data.special().trim().split("\n")
+    assert rows.len() == 486
+    for row in rows {
+        let cells = row.split("\t")
+        let x: f64 = std.num.parse_f64(cells[0])?
+        assert close(deseq2.special.lgamma(x), std.num.parse_f64(cells[1])?, 2e-14)
+        assert close(deseq2.special.digamma(x), std.num.parse_f64(cells[2])?, 2e-14)
+        assert close(deseq2.special.trigamma(x), std.num.parse_f64(cells[3])?, 2e-14)
+    }
+}
+
+test "special functions at the edges" {
+    assert deseq2.special.lgamma(1.0) == 0.0
+    assert deseq2.special.lgamma(2.0) == 0.0
+    assert deseq2.special.lgamma(0.0) == std.f64.INFINITY
+    assert std.f64.is_nan(deseq2.special.lgamma(-1.0))
+    assert std.f64.is_nan(deseq2.special.digamma(0.0))
+    assert std.f64.is_nan(deseq2.special.trigamma(0.0))
+}

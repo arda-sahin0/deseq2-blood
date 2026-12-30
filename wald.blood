@@ -1,0 +1,255 @@
+// Negative binomial model fit, ported from DESeq2 (LGPL >= 3): fitNbinomGLMs and fitBeta.
+// One grouping factor: coefficient 0 is the first group's log mean, coefficient k is the log
+// ratio of group k to the first group. That makes the normal equations solvable in closed form.
+namespace deseq2.wald
+
+const LN2: f64 = 0.6931471805599453
+/// DESeq2's tiny ridge penalty, 1e-6 on the log2 scale, moved to the natural log scale.
+const RIDGE: f64 = 1e-6 / (0.6931471805599453 * 0.6931471805599453)
+const MAX_ITER: u64 = 100
+const MIN_MU: f64 = 0.5
+const LARGE: f64 = 30.0
+
+/// Per-gene values are NaN for genes without reads.
+pub struct Fit {
+    /// Coefficients and standard errors on the log2 scale, one row per gene, one column per group.
+    beta: Vec<f64>,
+    se: Vec<f64>,
+    converged: Vec<bool>,
+    iterations: Vec<u64>,
+    deviance: Vec<f64>,
+    /// Fitted counts and leverages, one row per gene, one column per sample.
+    mu: Vec<f64>,
+    hat: Vec<f64>,
+}
+
+/// `X'WX + ridge` in factored form: `d[k]` is group k's diagonal, `u[k] = s[k] / d[k]`, and
+/// `schur` is what remains for the first coefficient.
+struct Normal { d: Vec<f64>, u: Vec<f64>, schur: f64 }
+
+fn normal_matrix(w: [f64], g: deseq2.groups.Groups) -> Normal {
+    let p: u64 = g.names.len()
+    let s: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    for i in 0..w.len() { s[g.of[i]] = s[g.of[i]] + w[i] }
+    let d: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    let u: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    let schur: f64 = s[0] + RIDGE
+    for k in 1..p {
+        d[k] = s[k] + RIDGE
+        u[k] = s[k] / d[k]
+        schur = schur + s[k] * RIDGE / d[k]
+    }
+    Normal { d, u, schur }
+}
+
+/// Solves for the coefficients, given `W z` for each sample.
+fn Normal.solve(a: Normal, wz: [f64], g: deseq2.groups.Groups) -> Vec<f64> {
+    let p: u64 = g.names.len()
+    let r: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    for i in 0..wz.len() { r[g.of[i]] = r[g.of[i]] + wz[i] }
+    let top: f64 = r[0]
+    for k in 1..p { top = top + r[k] * RIDGE / a.d[k] }
+    let beta: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    beta[0] = top / a.schur
+    for k in 1..p { beta[k] = r[k] / a.d[k] - a.u[k] * beta[0] }
+    beta
+}
+
+/// Entry (j, k) of the inverse.
+fn Normal.inverse(a: Normal, j: u64, k: u64) -> f64 {
+    if j == 0 && k == 0 { return 1.0 / a.schur }
+    if j == 0 { return -a.u[k] / a.schur }
+    if k == 0 { return -a.u[j] / a.schur }
+    let own: f64 = if j == k { 1.0 / a.d[k] } else { 0.0 }
+    own + a.u[j] * a.u[k] / a.schur
+}
+
+/// Variance of coefficient j: the diagonal of `A^-1 X'WX A^-1`.
+fn Normal.variance(a: Normal, j: u64) -> f64 {
+    let squares: f64 = 0.0
+    for k in 0..a.d.len() {
+        let v: f64 = a.inverse(j, k)
+        squares = squares + v * v
+    }
+    a.inverse(j, j) - RIDGE * squares
+}
+
+fn linear(beta: [f64], group: u64) -> f64 { if group == 0 { beta[0] } else { beta[0] + beta[group] } }
+
+fn weights(mu: [f64], alpha: f64, mut w: Vec<f64>) {
+    for i in 0..mu.len() { w[i] = mu[i] / (1.0 + alpha * mu[i]) }
+}
+
+fn log_likelihood(y: [f64], mu: [f64], size: f64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..y.len() { sum = sum + deseq2.special.nbinom_log_density(y[i], mu[i], size) }
+    sum
+}
+
+fn any_beyond(beta: [f64], limit: f64) -> bool {
+    for b in beta { if std.f64.abs(b) > limit { return true } }
+    false
+}
+
+fn any_nan(beta: [f64]) -> bool {
+    for b in beta { if std.f64.is_nan(b) { return true } }
+    false
+}
+
+/// Maximizes the penalized likelihood directly, for genes where the standard fit fails. The
+/// likelihood is concave, so careful Fisher scoring finds the point R's `optim` approximates.
+fn climb(start: Vec<f64>, y: [f64], factors: [f64], alpha: f64, g: deseq2.groups.Groups) -> (Vec<f64>, bool) {
+    let n: u64 = y.len()
+    let size: f64 = 1.0 / alpha
+    let beta: Vec<f64> = start.clone()
+    let mu: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let w: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let score: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let p: u64 = beta.len()
+    let bound: f64 = LARGE * LN2
+    let best: f64 = std.f64.NEG_INFINITY
+    for round in 0..1000u64 {
+        for i in 0..n { mu[i] = factors[i] * std.f64.exp(linear(beta, g.of[i])) }
+        if round == 0 {
+            best = log_likelihood(y, mu, size)
+            for b in beta { best = best - 0.5 * RIDGE * b * b }
+        }
+        weights(mu, alpha, mut w)
+        // Newton target: X'W(Xb) + X'(score), solved against the same matrix.
+        for i in 0..n { score[i] = w[i] * linear(beta, g.of[i]) + (y[i] - mu[i]) / (1.0 + alpha * mu[i]) }
+        let target: Vec<f64> = normal_matrix(w, g).solve(score, g)
+        let largest: f64 = 0.0
+        for k in 0..p { largest = std.f64.max(largest, std.f64.abs(target[k] - beta[k])) }
+        let scale: f64 = if largest > 5.0 { 5.0 / largest } else { 1.0 }
+        let moved: bool = false
+        for halving in 0..60u64 {
+            let next: Vec<f64> = Vec.filled<f64>(p, 0.0)
+            for k in 0..p {
+                next[k] = std.f64.clamp(beta[k] + scale * (target[k] - beta[k]), -bound, bound)
+            }
+            for i in 0..n { mu[i] = factors[i] * std.f64.exp(linear(next, g.of[i])) }
+            let value: f64 = log_likelihood(y, mu, size)
+            for b in next { value = value - 0.5 * RIDGE * b * b }
+            if value >= best {
+                best = value
+                beta = move next
+                moved = true
+                break
+            }
+            scale = scale * 0.5
+        }
+        if largest < 1e-9 || !moved { return (move beta, true) }
+    }
+    (move beta, false)
+}
+
+/// Fits every gene, with `dispersion` held fixed.
+pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Groups, dispersion: Vec<f64>) -> Fit {
+    let n: u64 = c.samples.len()
+    let p: u64 = g.names.len()
+    let genes: u64 = c.genes.len()
+    let out: Fit = Fit {
+        beta: Vec.with_capacity<f64>(genes * p),
+        se: Vec.with_capacity<f64>(genes * p),
+        converged: Vec.with_capacity<bool>(genes),
+        iterations: Vec.with_capacity<u64>(genes),
+        deviance: Vec.with_capacity<f64>(genes),
+        mu: Vec.with_capacity<f64>(genes * n),
+        hat: Vec.with_capacity<f64>(genes * n),
+    }
+    let in_group: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    for i in 0..n { in_group[g.of[i]] = in_group[g.of[i]] + 1.0 }
+    let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let mu: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let w: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let wz: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    for gene in 0..genes {
+        let alpha: f64 = dispersion[gene]
+        if std.f64.is_nan(alpha) {
+            for k in 0..p {
+                out.beta.push(std.f64.NAN)
+                out.se.push(std.f64.NAN)
+            }
+            out.converged.push(true)
+            out.iterations.push(0)
+            out.deviance.push(std.f64.NAN)
+            for i in 0..n {
+                out.mu.push(std.f64.NAN)
+                out.hat.push(std.f64.NAN)
+            }
+            continue
+        }
+        let size: f64 = 1.0 / alpha
+
+        // Start from group means of log(normalized count + 0.1).
+        let start: Vec<f64> = Vec.filled<f64>(p, 0.0)
+        for i in 0..n {
+            y[i] = c.at(gene, i).to_f64()
+            start[g.of[i]] = start[g.of[i]] + std.f64.ln(y[i] / factors[i] + 0.1)
+        }
+        for k in 0..p { start[k] = start[k] / in_group[k] }
+        for k in 1..p { start[k] = start[k] - start[0] }
+
+        let beta: Vec<f64> = start.clone()
+        for i in 0..n { mu[i] = std.f64.max(factors[i] * std.f64.exp(linear(beta, g.of[i])), MIN_MU) }
+        let iterations: u64 = 0
+        let deviance: f64 = 0.0
+        while iterations < MAX_ITER {
+            iterations = iterations + 1
+            weights(mu, alpha, mut w)
+            for i in 0..n { wz[i] = w[i] * (std.f64.ln(mu[i] / factors[i]) + (y[i] - mu[i]) / mu[i]) }
+            beta = normal_matrix(w, g).solve(wz, g)
+            if any_beyond(beta, LARGE) {
+                iterations = MAX_ITER
+                break
+            }
+            for i in 0..n { mu[i] = std.f64.max(factors[i] * std.f64.exp(linear(beta, g.of[i])), MIN_MU) }
+            let next: f64 = -2.0 * log_likelihood(y, mu, size)
+            let change: f64 = std.f64.abs(next - deviance) / (std.f64.abs(next) + 0.1)
+            if std.f64.is_nan(change) {
+                iterations = MAX_ITER
+                break
+            }
+            if iterations > 1 && change < 1e-8 { break }
+            deviance = next
+        }
+
+        weights(mu, alpha, mut w)
+        let a: Normal = normal_matrix(w, g)
+        for i in 0..n {
+            let k: u64 = g.of[i]
+            // x' A^-1 x for this sample's row, written without cancellation.
+            let leverage: f64 = if k == 0 { 1.0 / a.schur } else {
+                let rest: f64 = RIDGE / a.d[k]
+                rest * rest / a.schur + 1.0 / a.d[k]
+            }
+            out.hat.push(w[i] * leverage)
+        }
+        let positive: bool = true
+        for k in 0..p { if !(a.variance(k) > 0.0) { positive = false } }
+        let converged: bool = iterations < MAX_ITER
+        let stable: bool = !any_nan(beta)
+        let refit: bool = !converged || !stable || !positive
+        if refit {
+            let from: Vec<f64> = if stable && !any_beyond(beta, LARGE * LN2) { beta.clone() } else { start.clone() }
+            let (better, reached): (Vec<f64>, bool) = climb(from, y, factors, alpha, g)
+            beta = move better
+            if reached { converged = true }
+            for i in 0..n { mu[i] = std.f64.max(factors[i] * std.f64.exp(linear(beta, g.of[i])), MIN_MU) }
+            weights(mu, alpha, mut w)
+            a = normal_matrix(w, g)
+        }
+        for k in 0..p {
+            out.beta.push(beta[k] / LN2)
+            out.se.push(std.f64.sqrt(std.f64.max(a.variance(k), 0.0)) / LN2)
+        }
+        out.converged.push(converged)
+        out.iterations.push(iterations)
+        // DESeq2 reports the likelihood at the bounded means only after its fallback fit.
+        if refit { out.deviance.push(-2.0 * log_likelihood(y, mu, size)) }
+        for i in 0..n { mu[i] = factors[i] * std.f64.exp(linear(beta, g.of[i])) }
+        if !refit { out.deviance.push(-2.0 * log_likelihood(y, mu, size)) }
+        for i in 0..n { out.mu.push(mu[i]) }
+    }
+    out
+}

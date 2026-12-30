@@ -1,0 +1,154 @@
+// Compares the model fit, Wald test and adjusted p-values with the output of R's DESeq2 1.46.0
+// saved in testdata/deseq2/. These tests read files, so they need native test runs.
+namespace deseq2.results_checks
+
+fn table(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("testdata/deseq2/$name")?
+}
+
+fn column(text: str, name: str) -> Vec<str> { deseq2.dispersion_checks.column(text, name) }
+fn same(got: f64, want: str, tol: f64) -> bool { deseq2.dispersion_checks.same(got, want, tol) }
+
+/// All cells of a gene-by-sample table, row by row.
+fn cells(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let rows = text.trim().split("\n")
+    for i in 1..rows.len() {
+        let row = rows[i].split("\t")
+        for j in 1..row.len() { out.push(row[j].clone()) }
+    }
+    out
+}
+
+test "model fit and Cook's distances match R" {
+    provide { std.sys.Host } {
+        let (c, g) = deseq2.dispersion_checks.read_input()?
+        let factors = deseq2.size_factors.estimate(c)?
+        let own = deseq2.dispersion.gene_wise(c, factors, g)?
+        let last = deseq2.dispersion.shrink(c, g, own, deseq2.dispersion.fit_trend(own)?)?
+        let fit = deseq2.wald.fit(c, factors, g, last.dispersion)
+        let distances = deseq2.outliers.cooks(c, factors, g, fit)
+        let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_group_of(g, 3))
+
+        let want = table("5_wald_test.tsv")?
+        let intercept = column(want, "Intercept")
+        let change = column(want, "condition_B_vs_A")
+        let se_intercept = column(want, "SE_Intercept")
+        let se_change = column(want, "SE_condition_B_vs_A")
+        let deviance = column(want, "deviance")
+        let max_cooks = column(want, "maxCooks")
+        let iterations = column(want, "betaIter")
+        assert change.len() == 1000
+        for i in 0..1000u64 {
+            assert same(fit.beta[2 * i], intercept[i], 1e-6)
+            assert same(fit.beta[2 * i + 1], change[i], 1e-6)
+            assert same(fit.se[2 * i], se_intercept[i], 1e-6)
+            assert same(fit.se[2 * i + 1], se_change[i], 1e-6)
+            assert same(fit.deviance[i], deviance[i], 1e-6)
+            assert same(worst[i], max_cooks[i], 1e-6)
+            assert fit.converged[i]
+            if iterations[i] != "NA" { assert fit.iterations[i] == std.num.parse_u64(iterations[i])? }
+        }
+        let mu = cells(table("5_mu.tsv")?)
+        let hat = cells(table("5_H.tsv")?)
+        let cooks = cells(table("5_cooks.tsv")?)
+        assert mu.len() == 12000
+        for i in 0..12000u64 {
+            assert same(fit.mu[i], mu[i], 1e-6)
+            assert same(fit.hat[i], hat[i], 1e-6)
+            assert same(distances[i], cooks[i], 1e-6)
+        }
+    }
+}
+
+fn check(r: deseq2.results.Results, want: str, genes: u64, tol: f64) {
+    let base_mean = column(want, "baseMean")
+    let change = column(want, "log2FoldChange")
+    let se = column(want, "lfcSE")
+    let stat = column(want, "stat")
+    let pvalue = column(want, "pvalue")
+    let padj = column(want, "padj")
+    assert padj.len() == genes
+    assert r.padj.len() == genes
+    for i in 0..genes {
+        assert same(r.base_mean[i], base_mean[i], 1e-13)
+        assert same(r.log2_fold_change[i], change[i], tol)
+        assert same(r.se[i], se[i], tol)
+        assert same(r.stat[i], stat[i], tol)
+        assert same(r.pvalue[i], pvalue[i], 10.0 * tol)
+        assert same(r.padj[i], padj[i], 10.0 * tol)
+    }
+}
+
+test "final results match R" {
+    provide { std.sys.Host } {
+        let (c, g) = deseq2.dispersion_checks.read_input()?
+        let r = deseq2.results.run(c, g)?
+        check(r, table("6_results.tsv")?, 1000, 1e-6)
+        assert r.refitted == 0
+        assert same(r.threshold, column(table("6_filtering.tsv")?, "value")[1], 1e-12)
+        let hits: u64 = 0
+        for p in r.padj { if p < 0.1 { hits = hits + 1 } }
+        assert hits == 126
+    }
+}
+
+test "results with replaced outliers match R" {
+    provide { std.sys.Host } {
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/replace_input.tsv")?)?
+        let g = deseq2.groups.parse_tsv(std.sys.Fs.read_text("testdata/replace_samples.tsv")?, c.samples)?
+        let r = deseq2.results.run(c, g)?
+        let want = table("7_replaced_results.tsv")?
+        check(r, want, 800, 1e-5)
+        let dispersion = column(want, "dispersion")
+        for i in 0..800u64 { assert same(r.dispersion[i], dispersion[i], 1e-5) }
+        assert r.refitted > 0
+    }
+}
+
+test "helper functions match R" {
+    provide { std.sys.Host } {
+        let density = table("8_dnbinom.tsv")?
+        let y = column(density, "y")
+        let mu = column(density, "mu")
+        let size = column(density, "size")
+        let want = column(density, "log_density")
+        assert want.len() == 125
+        for i in 0..want.len() {
+            let got: f64 = deseq2.special.nbinom_log_density(
+                std.num.parse_f64(y[i])?, std.num.parse_f64(mu[i])?, std.num.parse_f64(size[i])?)
+            // R itself is off by up to 1.7e-9 when `size` is very large; the port is closer to exact.
+            assert same(got, want[i], 2e-9)
+        }
+        let quantiles = table("8_f_quantile.tsv")?
+        let d1 = column(quantiles, "d1")
+        let d2 = column(quantiles, "d2")
+        let f99 = column(quantiles, "f99")
+        assert f99.len() == 6
+        for i in 0..f99.len() {
+            assert same(deseq2.special.f_quantile(0.99, std.num.parse_f64(d1[i])?, std.num.parse_f64(d2[i])?), f99[i], 1e-10)
+        }
+        let smooth = table("8_lowess.tsv")?
+        let xs: Vec<f64> = Vec.new<f64>()
+        let ys: Vec<f64> = Vec.new<f64>()
+        for v in column(smooth, "x") { xs.push(std.num.parse_f64(v)?) }
+        for v in column(smooth, "y") { ys.push(std.num.parse_f64(v)?) }
+        let fitted = deseq2.adjust.lowess(xs, ys)
+        let expected = column(smooth, "fitted")
+        assert expected.len() == 50
+        for i in 0..50u64 { assert same(fitted[i], expected[i], 1e-10) }
+    }
+}
+
+test "normal p-values" {
+    assert deseq2.special.normal_two_sided(0.0) == 1.0
+    assert same(deseq2.special.normal_two_sided(-1.959963984540054), "0.05", 1e-13)
+    assert std.f64.is_nan(deseq2.special.normal_two_sided(std.f64.NAN))
+}
+
+test "a single group is refused" {
+    let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t10\t20\ng2\t3\t6\n")?
+    let g = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\tx\n", c.samples)?
+    let r: Option<deseq2.results.Results> = try deseq2.results.run(c, g)
+    assert r.is_none()
+}

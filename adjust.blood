@@ -1,0 +1,162 @@
+// Independent filtering and Benjamini-Hochberg adjustment, ported from DESeq2 (LGPL >= 3):
+// pvalueAdjustment, with R's quantile (type 7) and lowess.
+namespace deseq2.adjust
+
+const STEPS: u64 = 50
+
+/// `threshold` is the mean count below which genes were filtered out.
+pub struct Adjusted { padj: Vec<f64>, threshold: f64 }
+
+fn order_f64(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// R's default quantile of `sorted`.
+fn quantile(sorted: Vec<f64>, p: f64) -> f64 {
+    let at: f64 = (sorted.len() - 1).to_f64() * p + 1.0
+    let lo: f64 = std.f64.floor(at)
+    let low: f64 = sorted[lo.to_u64() - 1]
+    let high: f64 = sorted[std.f64.ceil(at).to_u64() - 1]
+    if at > lo && high != low { (1.0 - (at - lo)) * low + (at - lo) * high } else { low }
+}
+
+fn cube(x: f64) -> f64 { x * x * x }
+
+/// Locally weighted line through points `left..=right` (and ties beyond), evaluated at `x[at]`.
+fn local_fit(x: [f64], y: [f64], at: u64, left: u64, right: u64, robust: [f64]) -> f64 {
+    let n: u64 = x.len()
+    let xs: f64 = x[at]
+    let span: f64 = x[n - 1] - x[0]
+    let h: f64 = std.f64.max(xs - x[left], x[right] - xs)
+    let w: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let total: f64 = 0.0
+    let end: u64 = left
+    while end < n {
+        let r: f64 = std.f64.abs(x[end] - xs)
+        if r <= 0.999 * h {
+            w[end] = (if r <= 0.001 * h { 1.0 } else { cube(1.0 - cube(r / h)) }) * robust[end]
+            total = total + w[end]
+        } else if x[end] > xs { break }
+        end = end + 1
+    }
+    if total <= 0.0 { return y[at] }
+    let center: f64 = 0.0
+    for j in left..end {
+        w[j] = w[j] / total
+        center = center + w[j] * x[j]
+    }
+    if h > 0.0 {
+        let spread: f64 = 0.0
+        for j in left..end { spread = spread + w[j] * (x[j] - center) * (x[j] - center) }
+        if std.f64.sqrt(spread) > 0.001 * span {
+            let b: f64 = (xs - center) / spread
+            for j in left..end { w[j] = w[j] * (b * (x[j] - center) + 1.0) }
+        }
+    }
+    let value: f64 = 0.0
+    for j in left..end { value = value + w[j] * y[j] }
+    value
+}
+
+/// R's `lowess(x, y, f = 1/5)` for increasing, evenly spaced `x`.
+pub fn lowess(x: Vec<f64>, y: Vec<f64>) -> Vec<f64> requires x.len() == y.len() && x.len() >= 10 {
+    let n: u64 = x.len()
+    let window: u64 = (0.2 * n.to_f64() + 0.0000001).to_u64()
+    let robust: Vec<f64> = Vec.filled<f64>(n, 1.0)
+    let fitted: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    for round in 0..4u64 {
+        let left: u64 = 0
+        let right: u64 = window - 1
+        for i in 0..n {
+            while right < n - 1 && x[i] - x[left] > x[right + 1] - x[i] {
+                left = left + 1
+                right = right + 1
+            }
+            fitted[i] = local_fit(x, y, i, left, right, robust)
+        }
+        if round == 3 { break }
+        let size: Vec<f64> = Vec.with_capacity<f64>(n)
+        let scale: f64 = 0.0
+        for i in 0..n {
+            size.push(std.f64.abs(y[i] - fitted[i]))
+            scale = scale + size[i]
+        }
+        let limit: f64 = 6.0 * deseq2.size_factors.median(move size.clone())
+        if limit < 0.0000001 * (scale / n.to_f64()) { break }
+        for i in 0..n {
+            let q: f64 = 1.0 - (size[i] / limit) * (size[i] / limit)
+            robust[i] = if size[i] <= 0.001 * limit { 1.0 } else if size[i] <= 0.999 * limit { q * q } else { 0.0 }
+        }
+    }
+    fitted
+}
+
+/// Benjamini-Hochberg over genes with `mean >= cutoff` and a p-value; NaN elsewhere. `order` lists
+/// the genes that have a p-value, smallest first.
+fn benjamini_hochberg(p: Vec<f64>, mean: Vec<f64>, cutoff: f64, order: Vec<u64>) -> Vec<f64> {
+    let used: u64 = 0
+    for i in order { if mean[i] >= cutoff { used = used + 1 } }
+    let out: Vec<f64> = Vec.filled<f64>(p.len(), std.f64.NAN)
+    let rank: u64 = used
+    let least: f64 = 1.0
+    for back in 0..order.len() {
+        let i: u64 = order[order.len() - 1 - back]
+        if mean[i] >= cutoff {
+            least = std.f64.min(least, used.to_f64() / rank.to_f64() * p[i])
+            out[i] = least
+            rank = rank - 1
+        }
+    }
+    out
+}
+
+/// Picks the mean-count filter that (after smoothing) gives about the most genes with adjusted
+/// p-value below `alpha`, and adjusts the p-values of the genes that pass it.
+pub fn adjust(mean: Vec<f64>, p: Vec<f64>, alpha: f64) -> Adjusted requires mean.len() == p.len() && mean.len() > 0 {
+    let genes: u64 = p.len()
+    let sorted: Vec<f64> = mean.clone()
+    sorted.sort_by({ (a: f64, b: f64) -> Ordering => order_f64(a, b) })
+    let zeros: u64 = 0
+    for m in mean { if m == 0.0 { zeros = zeros + 1 } }
+    let order: Vec<u64> = Vec.new<u64>()
+    for i in 0..genes { if !std.f64.is_nan(p[i]) { order.push(i) } }
+    order.sort_by({ (a: u64, b: u64) -> Ordering => order_f64(p[a], p[b]) })
+
+    let lower: f64 = zeros.to_f64() / genes.to_f64()
+    let upper: f64 = if lower < 0.95 { 0.95 } else { 1.0 }
+    let theta: Vec<f64> = Vec.with_capacity<f64>(STEPS)
+    let found: Vec<f64> = Vec.with_capacity<f64>(STEPS)
+    let most: f64 = 0.0
+    for t in 0..STEPS {
+        theta.push(if t == STEPS - 1 { upper } else { lower + t.to_f64() * ((upper - lower) / (STEPS - 1).to_f64()) })
+        let adjusted = benjamini_hochberg(p, mean, quantile(sorted, theta[t]), order)
+        let below: u64 = 0
+        for v in adjusted { if v < alpha { below = below + 1 } }
+        found.push(below.to_f64())
+        most = std.f64.max(most, below.to_f64())
+    }
+    let chosen: u64 = 0
+    if most > 10.0 {
+        let smooth = lowess(theta, found)
+        let top: f64 = std.f64.NEG_INFINITY
+        let squares: f64 = 0.0
+        let positive: u64 = 0
+        for t in 0..STEPS {
+            top = std.f64.max(top, smooth[t])
+            if found[t] > 0.0 {
+                squares = squares + (found[t] - smooth[t]) * (found[t] - smooth[t])
+                positive = positive + 1
+            }
+        }
+        let limits: [f64; 3] = [top - std.f64.sqrt(squares / positive.to_f64()), 0.9 * top, 0.8 * top]
+        let done: bool = false
+        for limit in limits {
+            for t in 0..STEPS {
+                if !done && found[t] > limit {
+                    chosen = t
+                    done = true
+                }
+            }
+        }
+    }
+    let threshold: f64 = quantile(sorted, theta[chosen])
+    Adjusted { padj: benjamini_hochberg(p, mean, threshold, order), threshold }
+}

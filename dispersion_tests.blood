@@ -1,0 +1,109 @@
+// Compares the port with the output of R's DESeq2 1.46.0 saved in testdata/deseq2/.
+// These tests read files, so they need native test runs (the default), not `--engine vm`.
+namespace deseq2.dispersion_checks
+
+/// The cells of the column called `name`, without the header.
+fn column(table: str, name: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let rows = table.trim().split("\n")
+    let header = rows[0].split("\t")
+    let at: u64 = header.len()
+    for i in 0..header.len() { if header[i] == name { at = i } }
+    for i in 1..rows.len() {
+        let cells = rows[i].split("\t")
+        out.push(cells[at].clone())
+    }
+    out
+}
+
+/// True when `got` is NaN where R has NA, and otherwise within relative `tol` of R's value.
+fn same(got: f64, want: str, tol: f64) -> bool {
+    if want == "NA" { return std.f64.is_nan(got) }
+    let w: f64 = std.num.parse_f64(want) ?? std.f64.NAN
+    std.f64.abs(got - w) <= tol * std.f64.abs(w)
+}
+
+fn read_input() -> (deseq2.counts.Counts, deseq2.groups.Groups) needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable
+} {
+    let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_input.tsv")?)?
+    let g = deseq2.groups.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_samples.tsv")?, c.samples)?
+    (move c, move g)
+}
+
+test "every dispersion stage matches R" {
+    provide { std.sys.Host } {
+        let (c, g) = read_input()?
+        let factors = deseq2.size_factors.estimate(c)?
+        let own = deseq2.dispersion.gene_wise(c, factors, g)?
+        let trend = deseq2.dispersion.fit_trend(own)?
+        let last = deseq2.dispersion.shrink(c, g, own, trend)?
+
+        let table = std.sys.Fs.read_text("testdata/deseq2/4_dispersion_final.tsv")?
+        let base_mean = column(table, "baseMean")
+        let gene_est = column(table, "dispGeneEst")
+        let fit = column(table, "dispFit")
+        let map = column(table, "dispMAP")
+        let dispersion = column(table, "dispersion")
+        let outlier = column(table, "dispOutlier")
+        assert base_mean.len() == 1000
+        assert own.dispersion.len() == 1000
+        let outliers: u64 = 0
+        for i in 0..1000u64 {
+            assert same(own.base_mean[i], base_mean[i], 1e-13)
+            assert same(own.dispersion[i], gene_est[i], 5e-6)
+            assert same(trend.fitted[i], fit[i], 1e-8)
+            assert same(last.map[i], map[i], 1e-7)
+            assert same(last.dispersion[i], dispersion[i], 1e-7)
+            assert last.outlier[i] == (outlier[i] == "TRUE")
+            if last.outlier[i] { outliers = outliers + 1 }
+        }
+        assert outliers == 14
+
+        let coefficients = column(std.sys.Fs.read_text("testdata/deseq2/3_trend_coefficients.tsv")?, "value")
+        assert same(trend.asympt, coefficients[0], 1e-8)
+        assert same(trend.extra, coefficients[1], 1e-8)
+        let prior = column(std.sys.Fs.read_text("testdata/deseq2/4_prior.tsv")?, "value")
+        assert same(last.prior_variance, prior[0], 1e-8)
+        assert same(trend.spread, prior[1], 1e-8)
+    }
+}
+
+test "expected counts match R" {
+    provide { std.sys.Host } {
+        let (c, g) = read_input()?
+        let own = deseq2.dispersion.gene_wise(c, deseq2.size_factors.estimate(c)?, g)?
+        let rows = std.sys.Fs.read_text("testdata/deseq2/2_mu.tsv")?.trim().split("\n")
+        assert rows.len() == 1001
+        for i in 0..1000u64 {
+            let cells = rows[i + 1].split("\t")
+            assert cells.len() == 13
+            for s in 0..12u64 { assert same(own.mu[i * 12 + s], cells[s + 1], 1e-12) }
+        }
+    }
+}
+
+test "designs without enough replicates are refused" {
+    let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t10\t20\t14\t9\ng2\t3\t6\t30\t2\n")?
+    let factors: Vec<f64> = [1.0, 1.0, 1.0, 1.0]
+    let alone = deseq2.groups.parse_tsv("sample\tgroup\na\tw\nb\tx\nc\ty\nd\tz\n", c.samples)?
+    let none = try deseq2.dispersion.gene_wise(c, factors, alone)
+    assert none.is_err()
+    let pairs = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples)?
+    let own = deseq2.dispersion.gene_wise(c, factors, pairs)?
+    let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, fitted: [0.2, 0.2], spread: 1.0 }
+    let few = try deseq2.dispersion.shrink(c, pairs, own, trend)
+    assert few.is_err()
+}
+
+test "sample tables must match the counts" {
+    let samples: Vec<str> = ["a", "b"]
+    let good = deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\ty\n", samples)?
+    assert good.names.len() == 2
+    let swapped = try deseq2.groups.parse_tsv("sample\tgroup\nb\ty\na\tx\n", samples)
+    assert swapped.is_err()
+    let missing = try deseq2.groups.parse_tsv("sample\tgroup\na\tx\n", samples)
+    assert missing.is_err()
+    let extra = try deseq2.groups.parse_tsv("sample\tgroup\na\tx\nb\ty\nc\ty\n", samples)
+    assert extra.is_err()
+}

@@ -1,0 +1,168 @@
+namespace deseq2.special
+
+/// `0.5 * ln(2 * pi)`.
+const HALF_LN_TWO_PI: f64 = 0.9189385332046727
+
+/// Arguments below this are shifted up with the recurrence before the asymptotic series is used.
+const SERIES_MIN: f64 = 10.0
+
+/// Natural log of the gamma function for `x > 0`. `x == 0` gives `+infinity`, negative `x` gives
+/// NaN (DESeq2 only needs positive arguments).
+pub fn lgamma(x: f64) -> f64 {
+    if std.f64.is_nan(x) || x < 0.0 { return std.f64.NAN }
+    if x == 0.0 || std.f64.is_infinite(x) { return std.f64.INFINITY }
+    if x == 1.0 || x == 2.0 { return 0.0 }
+    let z: f64 = x
+    let product: f64 = 1.0
+    while z < SERIES_MIN {
+        product = product * z
+        z = z + 1.0
+    }
+    let r: f64 = 1.0 / z
+    let r2: f64 = r * r
+    let tail: f64 = r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 * (1.0 / 1680.0
+        - r2 * (1.0 / 1188.0 - r2 * (691.0 / 360360.0 - r2 / 156.0))))))
+    let series: f64 = HALF_LN_TWO_PI + (z - 0.5) * std.f64.ln(z) - z + tail
+    series - std.f64.ln(product)
+}
+
+/// First derivative of `lgamma` for `x > 0`. NaN for `x <= 0`.
+pub fn digamma(x: f64) -> f64 {
+    if std.f64.is_nan(x) || x <= 0.0 { return std.f64.NAN }
+    if std.f64.is_infinite(x) { return std.f64.INFINITY }
+    let z: f64 = x
+    let shift: f64 = 0.0
+    while z < SERIES_MIN {
+        shift = shift + 1.0 / z
+        z = z + 1.0
+    }
+    let r: f64 = 1.0 / z
+    let r2: f64 = r * r
+    let tail: f64 = r2 * (1.0 / 12.0 - r2 * (1.0 / 120.0 - r2 * (1.0 / 252.0 - r2 * (1.0 / 240.0
+        - r2 * (1.0 / 132.0 - r2 * (691.0 / 32760.0 - r2 / 12.0))))))
+    std.f64.ln(z) - 0.5 * r - tail - shift
+}
+
+/// Second derivative of `lgamma` for `x > 0`. NaN for `x <= 0`.
+pub fn trigamma(x: f64) -> f64 {
+    if std.f64.is_nan(x) || x <= 0.0 { return std.f64.NAN }
+    if std.f64.is_infinite(x) { return 0.0 }
+    let z: f64 = x
+    let shift: f64 = 0.0
+    while z < SERIES_MIN {
+        shift = shift + 1.0 / (z * z)
+        z = z + 1.0
+    }
+    let r: f64 = 1.0 / z
+    let r2: f64 = r * r
+    let tail: f64 = r * r2 * (1.0 / 6.0 - r2 * (1.0 / 30.0 - r2 * (1.0 / 42.0 - r2 * (1.0 / 30.0
+        - r2 * (5.0 / 66.0 - r2 * (691.0 / 2730.0 - r2 * 7.0 / 6.0))))))
+    r + 0.5 * r2 + tail + shift
+}
+
+const HALF_LN_TWO_PI_X2: f64 = 1.8378770664093453
+
+/// `ln(n!) - ln(sqrt(2 pi n) (n / e)^n)`, extended to any `n > 0`.
+fn stirling_error(n: f64) -> f64 {
+    if n < SERIES_MIN {
+        return lgamma(n + 1.0) - (n + 0.5) * std.f64.ln(n) + n - HALF_LN_TWO_PI
+    }
+    let r: f64 = 1.0 / n
+    let r2: f64 = r * r
+    r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 * (1.0 / 1680.0
+        - r2 * (1.0 / 1188.0 - r2 * (691.0 / 360360.0 - r2 / 156.0))))))
+}
+
+/// `x ln(x / m) + m - x` without cancellation when `x` is close to `m`.
+fn deviance_part(x: f64, m: f64) -> f64 {
+    if std.f64.abs(x - m) < 0.1 * (x + m) {
+        let v: f64 = (x - m) / (x + m)
+        let s: f64 = (x - m) * v
+        let ej: f64 = 2.0 * x * v
+        for j in 1..1000u64 {
+            ej = ej * v * v
+            let next: f64 = s + ej / (2 * j + 1).to_f64()
+            if next == s { return s }
+            s = next
+        }
+        return s
+    }
+    x * std.f64.ln(x / m) + m - x
+}
+
+/// Log probability of count `y` under a negative binomial with mean `mu` and dispersion
+/// `1 / size`. Loader's saddle-point form, as in R's `dnbinom`: accurate for very large `size`.
+pub fn nbinom_log_density(y: f64, mu: f64, size: f64) -> f64 {
+    if y == 0.0 {
+        return if size < mu { size * std.f64.ln(size / (size + mu)) } else { size * std.f64.log1p(-mu / (size + mu)) }
+    }
+    if y < 0.0000000001 * size {
+        let p: f64 = if size < mu { std.f64.ln(size / (1.0 + size / mu)) } else { std.f64.ln(mu / (1.0 + mu / size)) }
+        return y * p - mu - lgamma(y + 1.0) + std.f64.log1p(y * (y - 1.0) / (2.0 * size))
+    }
+    let n: f64 = y + size
+    let lc: f64 = stirling_error(n) - stirling_error(size) - stirling_error(y)
+        - deviance_part(size, n * (size / (size + mu))) - deviance_part(y, n * (mu / (size + mu)))
+    let lf: f64 = HALF_LN_TWO_PI_X2 + std.f64.ln(size) + std.f64.ln(y / n)
+    let front: f64 = if y < size { std.f64.log1p(-y / n) } else { std.f64.ln(size / n) }
+    front + lc - 0.5 * lf
+}
+
+/// Two-sided p-value of a standard normal statistic.
+pub fn normal_two_sided(z: f64) -> f64 {
+    std.f64.erfc(std.f64.abs(z) / 1.4142135623730951)
+}
+
+/// Continued fraction of the incomplete beta function (modified Lentz).
+fn beta_fraction(a: f64, b: f64, x: f64) -> f64 {
+    let tiny: f64 = 1e-300
+    let c: f64 = 1.0
+    let d: f64 = 1.0 - (a + b) * x / (a + 1.0)
+    if std.f64.abs(d) < tiny { d = tiny }
+    d = 1.0 / d
+    let h: f64 = d
+    for i in 1..10000u64 {
+        let m: f64 = i.to_f64()
+        let even: f64 = m * (b - m) * x / ((a + 2.0 * m - 1.0) * (a + 2.0 * m))
+        d = 1.0 + even * d
+        if std.f64.abs(d) < tiny { d = tiny }
+        c = 1.0 + even / c
+        if std.f64.abs(c) < tiny { c = tiny }
+        d = 1.0 / d
+        h = h * d * c
+        let odd: f64 = -(a + m) * (a + b + m) * x / ((a + 2.0 * m) * (a + 2.0 * m + 1.0))
+        d = 1.0 + odd * d
+        if std.f64.abs(d) < tiny { d = tiny }
+        c = 1.0 + odd / c
+        if std.f64.abs(c) < tiny { c = tiny }
+        d = 1.0 / d
+        let change: f64 = d * c
+        h = h * change
+        if std.f64.abs(change - 1.0) < 1e-16 { break }
+    }
+    h
+}
+
+/// Regularized incomplete beta function for `0 < x < 1`.
+fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
+    let front: f64 = std.f64.exp(lgamma(a + b) - lgamma(a) - lgamma(b)
+        + a * std.f64.ln(x) + b * std.f64.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0) {
+        front * beta_fraction(a, b, x) / a
+    } else {
+        1.0 - front * beta_fraction(b, a, 1.0 - x) / b
+    }
+}
+
+/// The value an F distribution with `d1` and `d2` degrees of freedom stays below with
+/// probability `p`, for `0 < p < 1`.
+pub fn f_quantile(p: f64, d1: f64, d2: f64) -> f64 {
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    for step in 0..200u64 {
+        let mid: f64 = 0.5 * (lo + hi)
+        if mid <= lo || mid >= hi { break }
+        if incomplete_beta(0.5 * d1, 0.5 * d2, mid) < p { lo = mid } else { hi = mid }
+    }
+    d2 * hi / (d1 * (1.0 - hi))
+}

@@ -1,0 +1,115 @@
+// Count outliers by Cook's distance, ported from DESeq2 (LGPL >= 3): calculateCooksDistance,
+// robustMethodOfMomentsDisp and replaceOutliers.
+namespace deseq2.outliers
+
+fn group_sizes(g: deseq2.groups.Groups) -> Vec<u64> {
+    let size: Vec<u64> = Vec.filled<u64>(g.names.len(), 0)
+    for k in g.of { size[k] = size[k] + 1 }
+    size
+}
+
+/// For each sample, whether its group has at least `least` samples.
+pub fn in_group_of(g: deseq2.groups.Groups, least: u64) -> Vec<bool> {
+    let size = group_sizes(g)
+    let out: Vec<bool> = Vec.with_capacity<bool>(g.of.len())
+    for k in g.of { out.push(size[k] >= least) }
+    out
+}
+
+/// Mean after dropping the fraction `trim` from each end, as R's `mean(x, trim)`.
+pub fn trimmed_mean(move x: Vec<f64>, trim: f64) -> f64 requires x.len() > 0 {
+    let n: u64 = x.len()
+    x.sort_by({ (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let cut: u64 = std.f64.floor(n.to_f64() * trim).to_u64()
+    let sum: f64 = 0.0
+    for i in cut..(n - cut) { sum = sum + x[i] }
+    sum / (n - 2 * cut).to_f64()
+}
+
+fn trimmed_variance(x: Vec<f64>, trim: f64, scale: f64) -> f64 {
+    let center: f64 = trimmed_mean(move x.clone(), trim)
+    let squares: Vec<f64> = Vec.with_capacity<f64>(x.len())
+    for v in x { squares.push((v - center) * (v - center)) }
+    scale * trimmed_mean(move squares, trim)
+}
+
+/// Variance that a single extreme count cannot inflate: the largest one among groups of 3 or
+/// more, or one for all samples when no group is that large.
+fn robust_variance(normal: Vec<f64>, g: deseq2.groups.Groups, size: Vec<u64>) -> f64 {
+    let largest: f64 = std.f64.NEG_INFINITY
+    for k in 0..size.len() {
+        if size[k] < 3 { continue }
+        let x: Vec<f64> = Vec.with_capacity<f64>(size[k])
+        for i in 0..normal.len() { if g.of[i] == k { x.push(normal[i]) } }
+        let v: f64 = if size[k] <= 3 {
+            trimmed_variance(x, 1.0 / 3.0, 2.04)
+        } else if size[k] <= 23 {
+            trimmed_variance(x, 0.25, 1.86)
+        } else {
+            trimmed_variance(x, 0.125, 1.51)
+        }
+        largest = std.f64.max(largest, v)
+    }
+    if largest == std.f64.NEG_INFINITY { trimmed_variance(normal, 0.125, 1.51) } else { largest }
+}
+
+/// Cook's distance of every count, one row per gene, one column per sample.
+pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, g: deseq2.groups.Groups, f: deseq2.wald.Fit) -> Vec<f64> {
+    let n: u64 = c.samples.len()
+    let size = group_sizes(g)
+    let out: Vec<f64> = Vec.with_capacity<f64>(f.mu.len())
+    for gene in 0..c.genes.len() {
+        let normal: Vec<f64> = Vec.with_capacity<f64>(n)
+        let sum: f64 = 0.0
+        for i in 0..n {
+            normal.push(c.at(gene, i).to_f64() / factors[i])
+            sum = sum + normal[i]
+        }
+        let m: f64 = sum / n.to_f64()
+        let alpha: f64 = std.f64.max((robust_variance(normal, g, size) - m) / (m * m), 0.04)
+        for i in 0..n {
+            let mu: f64 = f.mu[gene * n + i]
+            let h: f64 = f.hat[gene * n + i]
+            let r: f64 = c.at(gene, i).to_f64() - mu
+            out.push(r * r / (mu + alpha * mu * mu) / g.names.len().to_f64() * h / ((1.0 - h) * (1.0 - h)))
+        }
+    }
+    out
+}
+
+/// Largest distance per gene among the samples marked in `use_sample`; NaN if there are none.
+pub fn largest(distances: Vec<f64>, use_sample: Vec<bool>) -> Vec<f64> {
+    let n: u64 = use_sample.len()
+    let out: Vec<f64> = Vec.new<f64>()
+    for gene in 0..distances.len() / n {
+        let best: f64 = std.f64.NAN
+        for i in 0..n {
+            let d: f64 = distances[gene * n + i]
+            if use_sample[i] && !(best >= d) { best = d }
+        }
+        out.push(best)
+    }
+    out
+}
+
+/// The chosen genes, with outlying counts in `replaceable` samples set to the value expected from
+/// the gene's trimmed mean.
+pub fn replace(
+    c: deseq2.counts.Counts, factors: Vec<f64>, distances: Vec<f64>, cutoff: f64,
+    genes: Vec<u64>, replaceable: Vec<bool>,
+) -> deseq2.counts.Counts {
+    let n: u64 = c.samples.len()
+    let names: Vec<str> = Vec.with_capacity<str>(genes.len())
+    let values: Vec<u64> = Vec.with_capacity<u64>(genes.len() * n)
+    for gene in genes {
+        names.push(c.genes[gene].clone())
+        let normal: Vec<f64> = Vec.with_capacity<f64>(n)
+        for i in 0..n { normal.push(c.at(gene, i).to_f64() / factors[i]) }
+        let mean: f64 = trimmed_mean(move normal, 0.2)
+        for i in 0..n {
+            let out: bool = replaceable[i] && distances[gene * n + i] > cutoff
+            values.push(if out { (mean * factors[i]).to_u64() } else { c.at(gene, i) })
+        }
+    }
+    deseq2.counts.Counts { genes: move names, samples: c.samples.clone(), values: move values }
+}

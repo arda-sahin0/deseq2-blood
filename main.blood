@@ -1,0 +1,33 @@
+namespace deseq2.main
+
+fn cell(x: f64) -> str { if std.f64.is_nan(x) { "NA" } else { "$x" } }
+
+/// With a count table: one size factor per sample. With a sample table too: the full analysis.
+pub fn main() fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.dispersion.BadDesign, deseq2.dispersion.TrendNotCaptured
+} {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 || args.len() > 2 {
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv]")
+            return
+        }
+        let counts = deseq2.counts.parse_tsv(std.sys.Fs.read_text(args[0])?)?
+        let out: str = ""
+        if args.len() == 1 {
+            let factors = deseq2.size_factors.estimate(counts)?
+            for i in 0..factors.len() { out.push("${counts.samples[i]}\t${factors[i]}\n") }
+        } else {
+            let groups = deseq2.groups.parse_tsv(std.sys.Fs.read_text(args[1])?, counts.samples)?
+            let r = deseq2.results.run(counts, groups)?
+            std.sys.Stdio.eprintln("comparing ${groups.names[groups.names.len() - 1]} with ${groups.names[0]}; ${r.refitted} genes refitted after replacing outliers; mean count filter ${r.threshold}")
+            out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion\n")
+            for i in 0..counts.genes.len() {
+                out.push("${counts.genes[i]}\t${r.base_mean[i]}\t${cell(r.log2_fold_change[i])}\t${cell(r.se[i])}\t")
+                out.push("${cell(r.stat[i])}\t${cell(r.pvalue[i])}\t${cell(r.padj[i])}\t${cell(r.dispersion[i])}\n")
+            }
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}

@@ -1,0 +1,42 @@
+namespace deseq2.size_factors
+
+/// Every gene has a zero in some sample, so no gene has a usable geometric mean.
+pub struct NoUsableGenes {}
+
+/// Median of `xs`; an even count averages the two middle values, as R's `median` does.
+pub fn median(move xs: Vec<f64>) -> f64 requires xs.len() > 0 {
+    xs.sort_by({ (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let mid: u64 = xs.len() / 2
+    if xs.len() % 2 == 1 { xs[mid] } else { 0.5 * (xs[mid - 1] + xs[mid]) }
+}
+
+/// Median-of-ratios size factors (DESeq2 `estimateSizeFactors(type = "ratio")`): one per sample.
+/// Genes with a zero in any sample are left out.
+pub fn estimate(c: deseq2.counts.Counts) -> Vec<f64> fails { NoUsableGenes } {
+    let n: u64 = c.samples.len()
+    let logs: Vec<f64> = Vec.new<f64>()
+    let used: u64 = 0
+    for g in 0..c.genes.len() {
+        let all_positive: bool = true
+        for s in 0..n { if c.at(g, s) == 0 { all_positive = false } }
+        if !all_positive { continue }
+        let sum: f64 = 0.0
+        let start: u64 = logs.len()
+        for s in 0..n {
+            let l: f64 = std.f64.ln(c.at(g, s).to_f64())
+            logs.push(l)
+            sum = sum + l
+        }
+        let mean: f64 = sum / n.to_f64()
+        for s in 0..n { logs[start + s] = logs[start + s] - mean }
+        used = used + 1
+    }
+    if used == 0 { fail NoUsableGenes {} }
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    for s in 0..n {
+        let column: Vec<f64> = Vec.with_capacity<f64>(used)
+        for g in 0..used { column.push(logs[g * n + s]) }
+        out.push(std.f64.exp(median(move column)))
+    }
+    out
+}

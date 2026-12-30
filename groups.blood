@@ -1,0 +1,30 @@
+namespace deseq2.groups
+
+/// Which group each sample belongs to: `of[i]` is in `0..names.len()`, in order of appearance.
+pub struct Groups { names: Vec<str>, of: Vec<u64> }
+
+/// Reads a tab-separated table: a header line, then `sample` and `group` columns. The samples must
+/// be the ones in the count table, in the same order.
+pub fn parse_tsv(text: str, samples: Vec<str>) -> Groups fails { deseq2.counts.BadTable } {
+    let names: Vec<str> = Vec.new<str>()
+    let of: Vec<u64> = Vec.new<u64>()
+    let line_no: u64 = 0
+    let lines = text.lines()
+    for line in lines {
+        line_no = line_no + 1
+        if line_no == 1 || line.is_empty() { continue }
+        let cells = line.split("\t")
+        if cells.len() < 2 { fail deseq2.counts.BadTable { line: line_no, reason: "needs a sample and a group" } }
+        if of.len() >= samples.len() || cells[0] != samples[of.len()] {
+            fail deseq2.counts.BadTable { line: line_no, reason: "samples must match the count table's columns, in order" }
+        }
+        let found: u64 = names.len()
+        for i in 0..names.len() { if names[i] == cells[1] { found = i } }
+        if found == names.len() { names.push(cells[1].clone()) }
+        of.push(found)
+    }
+    if of.len() != samples.len() {
+        fail deseq2.counts.BadTable { line: line_no, reason: "a sample in the count table is missing" }
+    }
+    Groups { names, of }
+}

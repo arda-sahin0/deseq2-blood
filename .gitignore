@@ -1,0 +1,7 @@
+# Downloaded studies, not ours to redistribute. The README says where to get them.
+/realdata/
+
+# Built program and script leftovers
+/deseq2
+*.exe
+__pycache__/

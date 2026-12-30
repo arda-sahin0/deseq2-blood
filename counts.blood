@@ -1,0 +1,46 @@
+namespace deseq2.counts
+
+/// Read counts, one row per gene and one column per sample, stored row by row.
+pub struct Counts {
+    genes: Vec<str>,
+    samples: Vec<str>,
+    values: Vec<u64>,
+}
+
+/// The table is not a valid count matrix. `line` starts at 1.
+pub struct BadTable { line: u64, reason: str }
+
+pub fn Counts.at(c: Counts, gene: u64, sample: u64) -> u64 {
+    c.values[gene * c.samples.len() + sample]
+}
+
+/// Reads a tab-separated table: a header line (`gene`, then sample names) and one line per gene.
+pub fn parse_tsv(text: str) -> Counts fails { BadTable } {
+    let genes: Vec<str> = Vec.new<str>()
+    let samples: Vec<str> = Vec.new<str>()
+    let values: Vec<u64> = Vec.new<u64>()
+    let line_no: u64 = 0
+    let lines = text.lines()
+    for line in lines {
+        line_no = line_no + 1
+        if line_no > 1 && line.is_empty() { continue }
+        let cells = line.split("\t")
+        if line_no == 1 {
+            if cells.len() < 2 { fail BadTable { line: 1, reason: "header needs at least one sample" } }
+            for i in 1..cells.len() { samples.push(cells[i].clone()) }
+        } else {
+            if cells.len() != samples.len() + 1 {
+                fail BadTable { line: line_no, reason: "wrong number of columns" }
+            }
+            genes.push(cells[0].clone())
+            for i in 1..cells.len() {
+                let v: u64 = std.num.parse_u64(cells[i]) catch {
+                    _ => fail BadTable { line: line_no, reason: "counts must be whole numbers, zero or more" }
+                }
+                values.push(v)
+            }
+        }
+    }
+    if genes.is_empty() { fail BadTable { line: line_no, reason: "no genes" } }
+    Counts { genes, samples, values }
+}
