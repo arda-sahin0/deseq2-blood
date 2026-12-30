@@ -185,5 +185,10 @@ Rscript tools/save_deseq2_stages.R
 
 ## License
 
-`dispersion.blood`, `wald.blood`, `outliers.blood`, `adjust.blood` and `results.blood` are ported
-from DESeq2, which is licensed under LGPL version 3 or later, so the same license applies here.
+LGPL version 3 or later. `dispersion.blood`, `wald.blood`, `outliers.blood`, `adjust.blood` and
+`results.blood` are ported from DESeq2, by Michael Love, Constantin Ahlmann-Eltze,
+Kwame Forbes, Simon Anders and Wolfgang Huber, which has the same license. This is a modified version in
+another language, and not their work: please do not report its problems to them.
+
+The full text is in [COPYING.LESSER](COPYING.LESSER), which adds permissions to the GPL version 3 in
+[COPYING](COPYING). There is no warranty.

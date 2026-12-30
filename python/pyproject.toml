@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Fast DESeq2 differential expression analysis for pandas count tables"
 readme = "README.md"
 license = "LGPL-3.0-or-later"
+license-files = ["COPYING", "COPYING.LESSER"]
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas>=2"]
 
