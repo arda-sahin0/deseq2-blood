@@ -1,0 +1,94 @@
+// Checks shrinkage against apeglm 1.28.0 (through DESeq2 1.46.0, saved in testdata/designs/) and
+// against exact answers. The tests that read files need native test runs.
+namespace deseq2.shrink_checks
+
+fn close(got: f64, want: f64, tol: f64) -> bool { std.f64.abs(got - want) <= tol }
+
+/// Returns how many genes are more than 0.02 (log2) away from apeglm. Its search stops a little
+/// early, so small differences are expected; for genes with two modes it may pick the other one.
+fn far_off(name: str, formula: str, pair: Vec<str>, scale: f64) -> u64 needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} {
+    let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
+    let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${name}_samples.tsv")?, c.samples, formula)?
+    let saved: str = name.clone()
+    if pair.len() == 2 {
+        deseq2.design.choose(mut d, pair[0], pair[1])?
+        saved.push("_${pair[0]}_${pair[1]}")
+    }
+    let s = deseq2.shrink.run(c, d, deseq2.results.run(c, d)?)
+    assert close(s.scale, scale, 0.0002)
+    let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
+    let change = deseq2.dispersion_checks.column(want, "shrunkLFC")
+    let sd = deseq2.dispersion_checks.column(want, "shrunkSD")
+    assert change.len() == 400
+    let off: u64 = 0
+    let total: f64 = 0.0
+    for i in 0..400u64 {
+        assert std.f64.is_nan(s.change[i]) == (change[i] == "NA")
+        if change[i] == "NA" { continue }
+        let gap: f64 = std.f64.abs(s.change[i] - std.num.parse_f64(change[i])?)
+        if gap > 0.02 {
+            off = off + 1
+        } else {
+            total = total + gap
+            assert close(s.sd[i] / std.num.parse_f64(sd[i])?, 1.0, 0.02)
+        }
+    }
+    assert total / 400.0 < 0.002
+    off
+}
+
+test "shrunken fold changes match apeglm" {
+    provide { std.sys.Host } {
+        assert far_off("four", "condition", [], 0.84763844539722066)? <= 2
+        assert far_off("three", "condition", [], 0.88522198943928265)? == 0
+        assert far_off("paired", "pair + condition", [], 0.94277451788148037)? == 0
+        assert far_off("mixed", "batch + number(age) + condition", [], 1.0)? == 0
+    }
+}
+
+test "shrunken fold changes of chosen groups match apeglm" {
+    provide { std.sys.Host } {
+        let formula = "batch + number(age) + condition"
+        assert far_off("mixed", formula, ["low", "ctl"], 0.66611310844680105)? <= 3
+        assert far_off("mixed", formula, ["high", "low"], 1.0)? <= 3
+        assert far_off("mixed", formula, ["ctl", "high"], 1.0)? <= 3
+    }
+}
+
+test "posterior modes match exact answers" {
+    // Expected values: a separate solver in 40-digit arithmetic.
+    let offset: Vec<f64> = Vec.new<f64>()
+    for f in [0.8f64, 1.25, 1.0, 1.1, 0.9, 1.05] { offset.push(std.f64.ln(f)) }
+    let groups = deseq2.shrink.Model { n: 6, p: 2, x: [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], target: 1 }
+    let (a, a_sd): (f64, f64) = deseq2.shrink.mode(groups, [100.0, 130.0, 90.0, 300.0, 280.0, 350.0], offset, 0.05, 0.5)
+    assert close(a, 0.99858606665952664, 1e-10) && close(a_sd, 0.19760714142148649, 1e-7)
+    let (b, b_sd): (f64, f64) = deseq2.shrink.mode(groups, [3.0, 0.0, 5.0, 9.0, 2.0, 6.0], offset, 0.4, 0.5)
+    assert close(b, 0.15725099149797981, 1e-10) && close(b_sd, 0.34905463623817907, 1e-7)
+    // Two modes, at 0.0369 and 3.407: the one nearer to no change is reported.
+    let (t, t_sd): (f64, f64) = deseq2.shrink.mode(groups, [0.0, 0.0, 0.0, 20.0, 3.0, 12.0], offset, 1.5, 0.2)
+    assert close(t, 0.036857279385301622, 1e-10) && close(t_sd, 0.14845715146489726, 1e-7)
+    let number = deseq2.shrink.Model {
+        n: 6, p: 3, target: 1,
+        x: [1.0, 0.0, -1.0, 1.0, 0.0, 0.5, 1.0, 0.0, 1.0, 1.0, 1.0, 0.2, 1.0, 1.0, -1.5, 1.0, 1.0, 0.8],
+    }
+    let (n, n_sd): (f64, f64) = deseq2.shrink.mode(number, [20.0, 45.0, 60.0, 80.0, 30.0, 90.0], offset, 0.1, 1.0)
+    assert close(n, 0.51653235261777297, 1e-10) && close(n_sd, 0.2810037329162358, 1e-7)
+}
+
+test "the prior scale ignores genes without information" {
+    let change: Vec<f64> = [0.5, -1.0, 0.2, 2.0, -0.1]
+    let se: Vec<f64> = [0.3, 0.4, 0.2, 0.5, 0.3]
+    let plain: f64 = deseq2.shrink.prior_scale(change, se)
+    assert plain > 0.1 && plain < 1.0
+    // DESeq2 gives genes emptied by outlier replacement a fold change and standard error of 0.
+    change.push(0.0)
+    se.push(0.0)
+    change.push(std.f64.NAN)
+    se.push(std.f64.NAN)
+    assert deseq2.shrink.prior_scale(change, se) == plain
+    assert deseq2.shrink.prior_scale([5.0, -6.0], [0.1, 0.1]) == 1.0
+    assert close(deseq2.shrink.prior_scale([0.1, -0.1], [1.0, 1.0]), 0.001, 1e-12)
+}

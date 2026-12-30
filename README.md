@@ -16,6 +16,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Model fitting and Wald test | Done, matches R's DESeq2 1.46.0 |
 | Outlier removal and replacement (Cook's distance) | Done, matches R's DESeq2 1.46.0 |
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
+| Fold change shrinkage | Done, close to apeglm 1.28.0 (see "Shrinkage") |
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
@@ -36,7 +37,7 @@ This needs Clang 16 or newer and lld. The tests that read R's saved results cann
 ~/.blood/bin/blood run -- COUNTS.tsv                # one size factor per sample
 ~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv    # full analysis, one row per gene
 ~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "batch + number(age) + condition"
-~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "batch + condition" low control
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "batch + condition" low control --shrink
 ```
 
 The full analysis gives the same columns as `results(DESeq(dds))` in R, plus the final dispersion.
@@ -49,11 +50,33 @@ is compared; without a design, the second column is used.
 - Columns are categories, even when they look like numbers. The first category seen is the reference
   (in R it is the first alphabetically), and the last one seen is compared with it, so list the
   control samples first.
-- To choose the groups, add two names after the design, as in the last example: low compared with
+- To choose the groups, add two names after the design, as in the last example above: low compared with
   control, like `contrast = c("condition", "low", "control")` in R. They must be groups of the last
   factor. As in R, a gene without reads in either chosen group is then reported as unchanged (p = 1).
 - `number(age)` treats a column as a measurement. Its fold change is per unit. R loses accuracy when
   such values are large, so compare with R only after centering and scaling them, as DESeq2 advises.
+
+## Shrinkage
+
+`--shrink` adds the columns `shrunkLFC` and `shrunkSD`: fold changes pulled toward zero where the data
+are weak, and their uncertainty. Use them for ranking and plotting genes. The other columns, including
+the p-values, stay the same.
+
+It uses the method of `lfcShrink(type = "apeglm")`, written from the paper (Zhu, Ibrahim and Love, 2018,
+doi:10.1093/bioinformatics/bty895), not from apeglm's code, whose GPL-2 license does not fit this
+project's. Compared with apeglm 1.28.0 on the two real studies below, with batch in the design, half of
+the 47,401 genes were within 0.0001 and 99% within about 0.003 on the log2 scale. The rest:
+
+- **Small gaps:** apeglm's search stops slightly early; this one finds the exact peak.
+- **Two peaks:** for a few genes, "almost no change" and "a large change" fit about equally well. This
+  port always reports the one near zero. apeglm usually does too, but differed clearly in 5 genes.
+- **Emptied genes, on purpose:** when outlier replacement leaves a gene without reads, DESeq2 gives it a
+  standard error of 0. In apeglm that can collapse the prior and wrongly shrink other genes to zero.
+  This port leaves such genes out when setting the prior.
+
+With chosen groups, it matches making the reference the first level in R (`relevel`), running
+`nbinomWaldTest` again and shrinking that coefficient. As in DESeq2, shrinkage uses the original counts
+even where outliers were replaced.
 
 ## Limits
 
@@ -65,7 +88,7 @@ is compared; without a design, the second column is used.
 - Search step counts can differ from R's, because rounding moves the stopping point slightly. The
   dispersions themselves agreed to about 1 part in a million or better on four simulated datasets.
 - Default DESeq2 settings only: Wald test, adjusted p-value cutoff 0.1 for the filtering step, no
-  fold change threshold or shrinkage.
+  fold change threshold.
 - When the standard fit does not converge, DESeq2 uses R's `optim`, which stops a little early; this
   finds the exact maximum. Differences are usually tiny, but for genes with reads in only a sample or
   two the likelihood is almost flat, and fold changes and p-values can differ visibly. In one simulated

@@ -14,6 +14,10 @@ pub struct Results {
     pvalue: Vec<f64>,
     padj: Vec<f64>,
     dispersion: Vec<f64>,
+    /// The fitted fold change, also where neither chosen group has reads.
+    estimate: Vec<f64>,
+    /// Size factors, one per sample.
+    factors: Vec<f64>,
     /// Genes refitted after replacing outlying counts.
     refitted: u64,
     /// Mean count below which genes were left out of the adjustment.
@@ -89,6 +93,7 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
         }
     }
 
+    let estimate: Vec<f64> = change.clone()
     let stat: Vec<f64> = Vec.with_capacity<f64>(genes)
     let pvalue: Vec<f64> = Vec.with_capacity<f64>(genes)
     for gene in 0..genes {
@@ -117,7 +122,7 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
     }
     let adjusted = deseq2.adjust.adjust(base_mean, pvalue, 0.1)
     Results {
-        base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion,
+        base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, factors,
         padj: adjusted.padj.clone(), refitted, threshold: adjusted.threshold,
     }
 }

@@ -1,0 +1,193 @@
+// Fold change shrinkage with an adaptive Cauchy prior, the method behind `lfcShrink(type = "apeglm")`.
+// Written from the published method, not from apeglm's code: Zhu, Ibrahim and Love (2018),
+// "Heavy-tailed prior distributions for sequence count data", doi:10.1093/bioinformatics/bty895.
+namespace deseq2.shrink
+
+const LN2: f64 = 0.6931471805599453
+/// Precision of the wide normal prior (standard deviation 15) on the other coefficients.
+const LOOSE: f64 = 1.0 / 225.0
+
+/// Shrunken fold changes (log2) and their posterior standard deviations; NaN without reads.
+pub struct Shrunk { scale: f64, change: Vec<f64>, sd: Vec<f64> }
+
+/// The width of the prior, from how far the fold changes spread beyond their standard errors:
+/// the variance A solving sum((b^2 - s^2 - A) / (A + s^2)^2) = 0, as a natural-log scale of at most 1.
+/// Genes with a standard error of 0 (no reads left after outlier replacement) say nothing about it.
+pub fn prior_scale(change: Vec<f64>, se: Vec<f64>) -> f64 {
+    let excess: Vec<f64> = Vec.new<f64>()
+    let noise: Vec<f64> = Vec.new<f64>()
+    for i in 0..change.len() {
+        if std.f64.is_nan(change[i]) || !(se[i] > 0.0) { continue }
+        let b: f64 = change[i] * LN2
+        let s: f64 = se[i] * LN2
+        noise.push(s * s)
+        excess.push(b * b - s * s)
+    }
+    if noise.is_empty() || balance(excess, noise, 1.0) >= 0.0 { return 1.0 }
+    let lo: f64 = 0.000001
+    let hi: f64 = 1.0
+    if balance(excess, noise, lo) <= 0.0 { return std.f64.sqrt(lo) }
+    for i in 0..100u64 {
+        let middle: f64 = std.f64.sqrt(lo * hi)
+        if balance(excess, noise, middle) > 0.0 { lo = middle } else { hi = middle }
+    }
+    std.f64.sqrt(std.f64.sqrt(lo * hi))
+}
+
+fn balance(excess: [f64], noise: [f64], a: f64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..excess.len() {
+        let v: f64 = a + noise[i]
+        sum = sum + (excess[i] - a) / (v * v)
+    }
+    sum
+}
+
+/// The model matrix with the comparison as one coefficient, and that coefficient's column.
+pub struct Model { n: u64, p: u64, x: Vec<f64>, target: u64 }
+
+fn model(d: deseq2.design.Design) -> Model {
+    let p: u64 = d.p
+    let x: Vec<f64> = d.x.clone()
+    let target: u64 = p - 1
+    if !d.chosen.is_empty() {
+        let before: u64 = p - d.levels.len()
+        let group: u64 = 0
+        let reference: u64 = 0
+        for k in 1..d.levels.len() {
+            if d.contrast[before + k] > 0.0 { group = k }
+            if d.contrast[before + k] < 0.0 { reference = k }
+        }
+        target = before + group
+        if reference > 0 {
+            // Make the chosen reference the baseline: its column now marks the first group instead.
+            for i in 0..d.n { x[i * p + before + reference] = if d.level_of[i] == 0 { 1.0 } else { 0.0 } }
+            if group == 0 { target = before + reference }
+        }
+    }
+    Model { n: d.n, p, x, target }
+}
+
+/// Minus the log posterior, up to a constant. `eta` receives the log expected counts.
+fn cost(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64, beta: [f64], mut eta: Vec<f64>) -> f64 {
+    let size: f64 = 1.0 / alpha
+    let sum: f64 = 0.0
+    for i in 0..m.n {
+        let e: f64 = offset[i]
+        for j in 0..m.p { e = e + m.x[i * m.p + j] * beta[j] }
+        eta[i] = e
+        // ln(size + exp(e)) without overflow.
+        let l: f64 = std.f64.ln(size)
+        let top: f64 = std.f64.max(l, e)
+        sum = sum - y[i] * e + (y[i] + size) * (top + std.f64.ln(1.0 + std.f64.exp(std.f64.min(l, e) - top)))
+    }
+    for j in 0..m.p {
+        if j == m.target {
+            let r: f64 = beta[j] / scale
+            sum = sum + std.f64.ln(1.0 + r * r)
+        } else {
+            sum = sum + 0.5 * LOOSE * beta[j] * beta[j]
+        }
+    }
+    sum
+}
+
+/// Finds the posterior mode for one gene. Returns the coefficient and its standard deviation from
+/// the curvature there, on the natural log scale. The posterior can have two modes; starting from
+/// no change picks the cautious one, as apeglm usually does.
+pub fn mode(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64) -> (f64, f64) {
+    let p: u64 = m.p
+    let t: u64 = m.target
+    let eta: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
+    let beta: Vec<f64> = Vec.filled<f64>(p, 0.0)
+    let mean: f64 = 0.0
+    for i in 0..m.n { mean = mean + y[i] * std.f64.exp(-offset[i]) / m.n.to_f64() }
+    beta[0] = std.f64.ln(mean + 0.001)
+    let now: f64 = cost(m, y, offset, alpha, scale, beta, mut eta)
+    let sd: f64 = std.f64.NAN
+    for round in 0..500u64 {
+        let gradient: Vec<f64> = Vec.filled<f64>(p, 0.0)
+        let h: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
+        for i in 0..m.n {
+            let mu: f64 = std.f64.exp(eta[i])
+            let v: f64 = 1.0 + alpha * mu
+            let w: f64 = mu * (1.0 + alpha * y[i]) / (v * v)
+            for j in 0..p {
+                gradient[j] = gradient[j] - m.x[i * p + j] * (y[i] - mu) / v
+                for k in 0..p { h[j * p + k] = h[j * p + k] + w * m.x[i * p + j] * m.x[i * p + k] }
+            }
+        }
+        for j in 0..p {
+            if j != t {
+                gradient[j] = gradient[j] + LOOSE * beta[j]
+                h[j * p + j] = h[j * p + j] + LOOSE
+            }
+        }
+        let b: f64 = beta[t]
+        let spread: f64 = scale * scale + b * b
+        gradient[t] = gradient[t] + 2.0 * b / spread
+        let own: f64 = h[t * p + t]
+        h[t * p + t] = own + 2.0 * (scale * scale - b * b) / (spread * spread)
+        let l = deseq2.design.cholesky(h, p)
+        let curved: bool = true
+        for j in 0..p { if !(l[j * p + j] > 0.0) { curved = false } }
+        if curved {
+            let unit: Vec<f64> = Vec.filled<f64>(p, 0.0)
+            unit[t] = 1.0
+            sd = std.f64.sqrt(deseq2.design.cholesky_solve(l, unit)[t])
+        } else {
+            // Not a valley here; this curvature always lies above the prior's, so steps still descend.
+            h[t * p + t] = own + 2.0 / spread
+            l = deseq2.design.cholesky(h, p)
+        }
+        let step = deseq2.design.cholesky_solve(l, gradient)
+        let largest: f64 = 0.0
+        for s in step { largest = std.f64.max(largest, std.f64.abs(s)) }
+        if curved && largest < 0.0000001 {
+            // Steps shrink quadratically here, so this last one leaves no visible error.
+            for j in 0..p { beta[j] = beta[j] - step[j] }
+            break
+        }
+        let part: f64 = if largest > 3.0 { 3.0 / largest } else { 1.0 }
+        let moved: bool = false
+        for halving in 0..50u64 {
+            let next: Vec<f64> = Vec.with_capacity<f64>(p)
+            for j in 0..p { next.push(beta[j] - part * step[j]) }
+            let value: f64 = cost(m, y, offset, alpha, scale, next, mut eta)
+            if value <= now {
+                now = value
+                beta = move next
+                moved = true
+                break
+            }
+            part = part * 0.5
+        }
+        // Rounding hides any further progress.
+        if !moved { break }
+    }
+    (beta[t], sd)
+}
+
+/// Shrinks the fold changes of `r`. Like DESeq2, this looks at the original counts, also for genes
+/// whose outliers were replaced.
+pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design, r: deseq2.results.Results) -> Shrunk {
+    let scale: f64 = prior_scale(r.estimate, r.se)
+    let m = model(d)
+    let offset: Vec<f64> = Vec.with_capacity<f64>(m.n)
+    for f in r.factors { offset.push(std.f64.ln(f)) }
+    let change: Vec<f64> = Vec.with_capacity<f64>(c.genes.len())
+    let sd: Vec<f64> = Vec.with_capacity<f64>(c.genes.len())
+    let y: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
+    for gene in 0..c.genes.len() {
+        if std.f64.is_nan(r.dispersion[gene]) {
+            change.push(std.f64.NAN)
+            sd.push(std.f64.NAN)
+            continue
+        }
+        for i in 0..m.n { y[i] = c.at(gene, i).to_f64() }
+        let (b, s): (f64, f64) = mode(m, y, offset, r.dispersion[gene], scale)
+        change.push(b / LN2)
+        sd.push(s / LN2)
+    }
+    Shrunk { scale, change, sd }
+}

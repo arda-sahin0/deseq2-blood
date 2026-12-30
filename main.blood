@@ -8,12 +8,15 @@ pub fn main() fails {
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     provide { std.sys.Host } {
-        let args = std.os.args()
+        let shrink: bool = std.os.args().contains("--shrink")
+        let args: Vec<str> = Vec.new<str>()
+        for a in std.os.args() { if a != "--shrink" { args.push(a.clone()) } }
         if args.len() < 1 || args.len() == 4 || args.len() > 5 {
-            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]]")
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--shrink]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
             std.sys.Stdio.eprintln("GROUP REFERENCE picks two groups of the last factor. Without them, its last group is compared with its first.")
             std.sys.Stdio.eprintln("Write number(age) for a column of measurements. Without DESIGN, the second column is used.")
+            std.sys.Stdio.eprintln("--shrink adds fold changes pulled toward zero where the data are weak, for ranking and plots.")
             return
         }
         let count_text = std.sys.Fs.read_text(args[0])?
@@ -56,10 +59,18 @@ pub fn main() fails {
                 _ => ?,
             }
             std.sys.Stdio.eprintln("comparing ${design.compared}; ${design.p} coefficients; ${r.refitted} genes refitted after replacing outliers; mean count filter ${r.threshold}")
-            out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion\n")
+            out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion")
+            let shrunk: Option<deseq2.shrink.Shrunk> = if shrink { .Some(deseq2.shrink.run(counts, design, r)) } else { .None }
+            if shrunk is .Some(s) {
+                std.sys.Stdio.eprintln("shrinkage prior scale ${s.scale}")
+                out.push("\tshrunkLFC\tshrunkSD")
+            }
+            out.push("\n")
             for i in 0..counts.genes.len() {
                 out.push("${counts.genes[i]}\t${r.base_mean[i]}\t${cell(r.log2_fold_change[i])}\t${cell(r.se[i])}\t")
-                out.push("${cell(r.stat[i])}\t${cell(r.pvalue[i])}\t${cell(r.padj[i])}\t${cell(r.dispersion[i])}\n")
+                out.push("${cell(r.stat[i])}\t${cell(r.pvalue[i])}\t${cell(r.padj[i])}\t${cell(r.dispersion[i])}")
+                if shrunk is .Some(s) { out.push("\t${cell(s.change[i])}\t${cell(s.sd[i])}") }
+                out.push("\n")
             }
         }
         std.sys.Stdio.write_out(out)?
