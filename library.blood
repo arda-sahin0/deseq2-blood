@@ -13,10 +13,11 @@ fn text(b: [u8]) -> str fails { Refused } {
 
 /// Runs the analysis. `counts` holds one row per gene; `samples` is a sample table as text, whose
 /// lines are in the order of the count columns. `group` and `reference` may both be empty.
+/// `alpha` and `minimum` are the cutoffs of `results.run_with`; DESeq2's defaults are 0.1 and 0.
 /// Fills `table` gene by gene (NaN where R has NA), `factors` with the size factors and `info` with
 /// the number of refitted genes, the mean count filter and the prior scale. Returns what was compared.
 fn analyse(
-    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: bool,
+    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: bool, alpha: f64, minimum: f64,
     mut table: [f64], mut factors: [f64], mut info: [f64],
 ) -> str fails { Refused } {
     let sample_text: str = text(samples)?
@@ -43,7 +44,7 @@ fn analyse(
             deseq2.design.BadDesign { reason } => fail Refused { reason }
         }
     }
-    let r = deseq2.results.run(c, d) catch {
+    let r = deseq2.results.run_with(c, d, alpha, minimum) catch {
         deseq2.design.BadDesign { reason } => fail Refused { reason },
         deseq2.size_factors.NoUsableGenes => fail Refused { reason: "every gene has a sample without reads, so the samples cannot be normalised" },
         deseq2.dispersion.TrendNotCaptured => fail Refused { reason: "the standard dispersion trend does not fit these data; R's DESeq2 would switch to a local fit, which is not supported" },
@@ -69,11 +70,11 @@ fn analyse(
 /// the reason, as UTF-8 padded with zeros. Returns 0 if the library itself failed.
 @export("deseq2_run")
 pub fn run(
-    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: i32,
+    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: i32, alpha: f64, minimum: f64,
     mut table: [f64], mut factors: [f64], mut info: [f64], mut message: [u8],
 ) -> i32 {
     let status: i32 = 1
-    let said: str = analyse(counts, samples, formula, group, reference, shrink != 0, mut table, mut factors, mut info) catch {
+    let said: str = analyse(counts, samples, formula, group, reference, shrink != 0, alpha, minimum, mut table, mut factors, mut info) catch {
         Refused { reason } => {
             status = 2
             reason

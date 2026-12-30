@@ -17,10 +17,15 @@
 #'   variable in the design is compared with its first level.
 #' @param shrink If `TRUE`, also give fold changes shrunken with the method of
 #'   `lfcShrink(type = "apeglm")`, for ranking and plots.
+#' @param alpha The adjusted p-value cutoff you will use, as in DESeq2's `results()`. It does not remove
+#'   genes from the result; the filtering step aims to find the most genes at this cutoff.
+#' @param lfcThreshold Test for a change larger than this log2 fold change, instead of any change, as in
+#'   DESeq2's `results()` with `altHypothesis = "greaterAbs"`. For example, `log2(1.5)` asks for more
+#'   than 1.5 times, up or down.
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
-#'   `meanCountFilter` and `priorScale` describe the run.
+#'   `meanCountFilter`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
 #' @examples
 #' set.seed(1)
 #' mean <- 2^rnorm(1000, 6, 2)
@@ -32,7 +37,10 @@
 #' head(res[order(res$pvalue), ])
 #' @useDynLib deseq2blood, .registration = TRUE
 #' @export
-deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE) {
+deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0) {
+  for (cutoff in list(alpha, lfcThreshold)) {
+    if (!is.numeric(cutoff) || length(cutoff) != 1L) stop("alpha and lfcThreshold must each be one number")
+  }
   given <- NULL
   if (inherits(counts, "DESeqDataSet")) {
     if (!missing(samples) || !missing(design)) stop("a DESeqDataSet already has its samples and design")
@@ -44,7 +52,8 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE) {
   }
   counts <- check_counts(counts)
   model <- describe(counts, samples, design, contrast)
-  out <- .Call(call_blood, counts[, model$order, drop = FALSE], enc2utf8(model$texts), isTRUE(shrink))
+  out <- .Call(call_blood, counts[, model$order, drop = FALSE], enc2utf8(model$texts), isTRUE(shrink),
+               as.double(alpha), as.double(lfcThreshold))
   if (out[[1]] == 2L) stop(out[[2]])
   if (out[[1]] != 1L) stop("the DESeq2 library failed: ", out[[2]])
 
@@ -64,6 +73,8 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE) {
   attr(result, "sizeFactors") <- factors
   attr(result, "genesRefitted") <- as.integer(out[[5]][1])
   attr(result, "meanCountFilter") <- out[[5]][2]
+  attr(result, "alpha") <- alpha
+  attr(result, "lfcThreshold") <- lfcThreshold
   if (isTRUE(shrink)) attr(result, "priorScale") <- out[[5]][3]
   result
 }

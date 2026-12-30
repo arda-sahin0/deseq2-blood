@@ -59,6 +59,17 @@ test_that("factor levels and contrasts work as in DESeq2", {
               run_original(s, ~ pair + condition, contrast = contrast))
 })
 
+test_that("cutoffs work as in DESeq2", {
+  s <- load_study("four")
+  got <- deseq2(s$counts, s$samples, ~ condition, alpha = 0.05, lfcThreshold = 0.5)
+  expect_same(got, read.delim(file.path(data, "four_cutoffs_r.tsv")))
+  expect_same(deseq2(s$counts, s$samples, ~ condition, alpha = 0.01, lfcThreshold = 1),
+              run_original(s, ~ condition, alpha = 0.01, lfcThreshold = 1))
+  expect_error(deseq2(s$counts, s$samples, ~ condition, alpha = 1), "between 0 and 1")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, lfcThreshold = -1), "minimum fold change")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, alpha = "a"), "one number")
+})
+
 test_that("a measurement can be tested", {
   s <- load_study("mixed")
   expect_same(deseq2(s$counts, s$samples, ~ batch + age), run_original(s, ~ batch + age), 0.004)

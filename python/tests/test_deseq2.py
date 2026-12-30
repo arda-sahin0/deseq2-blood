@@ -56,6 +56,16 @@ def groups(study):
     return names[-1], names[0]
 
 
+def test_cutoffs_match_r():
+    counts, samples = load("four")
+    names = list(dict.fromkeys(samples["condition"]))
+    got = deseq2(counts, samples, "condition", (names[-1], names[0]), alpha=0.05, lfc_threshold=0.5)
+    want = pd.read_csv(DATA / "four_cutoffs_r.tsv", sep="\t")
+    for column in ("log2FoldChange", "stat", "pvalue", "padj"):
+        np.testing.assert_allclose(got[column], want[column], rtol=1e-4, atol=1e-6)
+    assert got.attrs["alpha"] == 0.05 and got.attrs["lfc_threshold"] == 0.5
+
+
 def test_samples_are_matched_by_name(paired):
     counts, samples = paired
     want = deseq2(counts, samples, "pair + condition", groups(paired))
@@ -110,6 +120,8 @@ def broken(counts, value):
     (lambda c, s: dict(counts=c * 0), "normalised"),
     (lambda c, s: dict(samples=s.iloc[1:]), "same samples; only in counts"),
     (lambda c, s: dict(samples=pd.concat([s, s.iloc[:1]])), "same name"),
+    (lambda c, s: dict(alpha=0), "between 0 and 1"),
+    (lambda c, s: dict(lfc_threshold=-1), "minimum fold change"),
     (lambda c, s: dict(design="cell + condition"), "no column called 'cell'"),
     (lambda c, s: dict(compare=None), "compare must name two groups"),
     (lambda c, s: dict(compare="treated"), "compare must name two groups"),

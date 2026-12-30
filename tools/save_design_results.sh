@@ -11,4 +11,6 @@ wait
 run paired "pair + condition" &
 run four "condition" &
 run three "condition" &
+run four "condition" --alpha 0.05 --lfc 0.5 &
+run mixed "batch + number(age) + condition" low ctl --alpha 0.05 --lfc 0.5 &
 wait

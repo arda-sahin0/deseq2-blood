@@ -2,20 +2,47 @@ namespace deseq2.main
 
 fn cell(x: f64) -> str { if std.f64.is_nan(x) { "NA" } else { "$x" } }
 
+fn number_after(args: [str], at: u64) -> f64 fails { deseq2.design.BadDesign } {
+    if at + 1 >= args.len() { fail deseq2.design.BadDesign { reason: "${args[at]} needs a number after it" } }
+    std.num.parse_f64(args[at + 1]) catch { _ => fail deseq2.design.BadDesign { reason: "${args[at]} needs a number after it" } }
+}
+
 /// With a count table: one size factor per sample. With a sample table too: the full analysis.
 pub fn main() fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     provide { std.sys.Host } {
-        let shrink: bool = std.os.args().contains("--shrink")
+        let shrink: bool = false
+        let alpha: f64 = 0.1
+        let minimum: f64 = 0.0
         let args: Vec<str> = Vec.new<str>()
-        for a in std.os.args() { if a != "--shrink" { args.push(a.clone()) } }
+        let given = std.os.args()
+        let at: u64 = 0
+        while at < given.len() {
+            if given[at] == "--shrink" {
+                shrink = true
+            } else if given[at] == "--alpha" || given[at] == "--lfc" {
+                let value: f64 = number_after(given, at) catch {
+                    deseq2.design.BadDesign { reason } => {
+                        std.sys.Stdio.eprintln(reason)
+                        fail deseq2.design.BadDesign { reason }
+                    }
+                }
+                if given[at] == "--alpha" { alpha = value } else { minimum = value }
+                at = at + 1
+            } else {
+                args.push(given[at].clone())
+            }
+            at = at + 1
+        }
         if args.len() < 1 || args.len() == 4 || args.len() > 5 {
-            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--shrink]")
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--alpha 0.05] [--lfc 0.585] [--shrink]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
             std.sys.Stdio.eprintln("GROUP REFERENCE picks two groups of the last factor. Without them, its last group is compared with its first.")
             std.sys.Stdio.eprintln("Write number(age) for a column of measurements. Without DESIGN, the second column is used.")
+            std.sys.Stdio.eprintln("--alpha sets the adjusted p-value cutoff you will use (default 0.1), which the filtering then aims for.")
+            std.sys.Stdio.eprintln("--lfc tests for a change larger than this log2 fold change, instead of any change; 0.585 means 1.5 times.")
             std.sys.Stdio.eprintln("--shrink adds fold changes pulled toward zero where the data are weak, for ranking and plots.")
             return
         }
@@ -51,7 +78,7 @@ pub fn main() fails {
                     }
                 }
             }
-            let r = deseq2.results.run(counts, design) catch {
+            let r = deseq2.results.run_with(counts, design, alpha, minimum) catch {
                 deseq2.design.BadDesign { reason } => {
                     std.sys.Stdio.eprintln("design: $reason")
                     fail deseq2.design.BadDesign { reason }

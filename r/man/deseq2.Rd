@@ -4,7 +4,15 @@
 \alias{deseq2}
 \title{Find genes whose expression differs between groups of samples}
 \usage{
-deseq2(counts, samples, design, contrast = NULL, shrink = FALSE)
+deseq2(
+  counts,
+  samples,
+  design,
+  contrast = NULL,
+  shrink = FALSE,
+  alpha = 0.1,
+  lfcThreshold = 0
+)
 }
 \arguments{
 \item{counts}{Raw read counts: a matrix or data frame with genes as rows and samples as columns.
@@ -21,12 +29,19 @@ variable in the design is compared with its first level.}
 
 \item{shrink}{If \code{TRUE}, also give fold changes shrunken with the method of
 \code{lfcShrink(type = "apeglm")}, for ranking and plots.}
+
+\item{alpha}{The adjusted p-value cutoff you will use, as in DESeq2's \code{results()}. It does not remove
+genes from the result; the filtering step aims to find the most genes at this cutoff.}
+
+\item{lfcThreshold}{Test for a change larger than this log2 fold change, instead of any change, as in
+DESeq2's \code{results()} with \code{altHypothesis = "greaterAbs"}. For example, \code{log2(1.5)} asks for more
+than 1.5 times, up or down.}
 }
 \value{
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},
 \code{padj} and \code{dispersion}, and with \code{shrink} also \code{shrunkLFC} and \code{shrunkSD}. \code{NA} marks values that
 DESeq2 leaves out on purpose. The attributes \code{compared}, \code{sizeFactors}, \code{genesRefitted},
-\code{meanCountFilter} and \code{priorScale} describe the run.
+\code{meanCountFilter}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
 }
 \description{
 Runs the standard DESeq2 analysis and returns what \code{results(DESeq(dds))} would give, computed by a

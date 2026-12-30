@@ -16,18 +16,18 @@ COLUMNS = 9
 REFUSED = 2
 
 
-def run(counts, genes, n, texts, shrink):
+def run(counts, genes, n, texts, shrink, alpha=0.1, minimum=0.0):
     """`counts` is a bytearray of unsigned 64-bit integers; `texts` holds the sample table, design,
     group and reference. Returns (status, message, info, table, factors); the last two are bytes of
     64-bit floats."""
     if sys.platform.startswith("linux"):
-        return _load_and_run(counts, genes, n, texts, shrink)
+        return _load_and_run(counts, genes, n, texts, shrink, alpha, minimum)
     if sys.platform == "win32":
-        return _run_in_wsl(counts, genes, n, texts, shrink)
+        return _run_in_wsl(counts, genes, n, texts, shrink, alpha, minimum)
     raise RuntimeError("deseq2_blood runs on Linux, and on Windows through WSL")
 
 
-def _load_and_run(counts, genes, n, texts, shrink):
+def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum):
     library = ctypes.CDLL(str(HERE / "libdeseq2_blood.so"))
     library.blood_last_trap_msg.restype = ctypes.c_char_p
     library.blood_thread_enter()
@@ -39,7 +39,7 @@ def _load_and_run(counts, genes, n, texts, shrink):
     for text in texts:
         data = text.encode()
         arguments += [ctypes.c_char_p(data), ctypes.c_size_t(len(data))]
-    arguments.append(ctypes.c_int32(shrink))
+    arguments += [ctypes.c_int32(shrink), ctypes.c_double(alpha), ctypes.c_double(minimum)]
     for output in (table, factors, info, message):
         arguments += [output, ctypes.c_size_t(len(output))]
     status = library.deseq2_run(*arguments)
@@ -50,12 +50,12 @@ def _load_and_run(counts, genes, n, texts, shrink):
     return status, said, list(info), bytes(table), bytes(factors)
 
 
-def _run_in_wsl(counts, genes, n, texts, shrink):
+def _run_in_wsl(counts, genes, n, texts, shrink, alpha, minimum):
     command = ["wsl.exe"]
     if os.environ.get("DESEQ2_BLOOD_WSL"):
         command += ["--distribution", os.environ["DESEQ2_BLOOD_WSL"]]
     command += ["--cd", str(HERE), "--exec", "python3", "-I", "_library.py"]
-    request = json.dumps({"genes": genes, "n": n, "texts": texts, "shrink": shrink}).encode() + b"\n"
+    request = json.dumps({"genes": genes, "n": n, "texts": texts, "shrink": shrink, "alpha": alpha, "minimum": minimum}).encode() + b"\n"
     try:
         done = subprocess.run(
             command, input=request + counts, capture_output=True,
@@ -79,7 +79,8 @@ def _serve():
     request = json.loads(sys.stdin.buffer.readline())
     counts = bytearray(sys.stdin.buffer.read())
     status, message, info, table, factors = _load_and_run(
-        counts, request["genes"], request["n"], request["texts"], request["shrink"]
+        counts, request["genes"], request["n"], request["texts"], request["shrink"],
+        request["alpha"], request["minimum"]
     )
     sys.stdout.buffer.write(json.dumps([status, message, info]).encode() + b"\n" + table + factors)
 

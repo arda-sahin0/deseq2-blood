@@ -18,7 +18,8 @@ res <- deseq2(dds)   # like results(DESeq(dds))
 ```
 
 The result is a data frame with the columns of `results(DESeq(dds))`, plus `dispersion`. `shrink = TRUE`
-adds `shrunkLFC` and `shrunkSD`, close to `lfcShrink(type = "apeglm")`. See `?deseq2` for the rest.
+adds `shrunkLFC` and `shrunkSD`, close to `lfcShrink(type = "apeglm")`. `alpha` and `lfcThreshold` work as
+in DESeq2's `results()`. See `?deseq2` for the rest.
 
 As in DESeq2, numeric columns are measurements, so make batch numbers a `factor()`; the first level of a
 factor is its reference; and without a contrast, the last level of the last variable is compared with its

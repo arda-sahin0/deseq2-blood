@@ -12,7 +12,7 @@ __version__ = "0.1.0"
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 
 
-def deseq2(counts, samples, design, compare=None, shrink=False):
+def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0):
     """Find genes whose expression differs between two groups of samples.
 
     Parameters
@@ -30,6 +30,12 @@ def deseq2(counts, samples, design, compare=None, shrink=False):
         fold change means higher in `group`. Leave it out only if the last column is a number(...).
     shrink : bool
         Also give fold changes pulled toward zero where the data are weak, for ranking and plots.
+    alpha : float
+        The adjusted p-value cutoff you will use. It does not remove genes from the result; the
+        filtering step aims to find the most genes at this cutoff.
+    lfc_threshold : float
+        Test for a change larger than this log2 fold change, instead of any change. For example,
+        numpy.log2(1.5) asks for more than 1.5 times, up or down.
 
     Returns
     -------
@@ -41,7 +47,8 @@ def deseq2(counts, samples, design, compare=None, shrink=False):
     values = _check_counts(counts)
     table, formula, groups = _describe(counts, samples, design, compare)
     status, message, info, numbers, factors = _library.run(
-        bytearray(values.tobytes()), *values.shape, [table, formula, *groups], bool(shrink)
+        bytearray(values.tobytes()), *values.shape, [table, formula, *groups], bool(shrink),
+        float(alpha), float(lfc_threshold),
     )
     if status == _library.REFUSED:
         raise ValueError(message)
@@ -55,6 +62,8 @@ def deseq2(counts, samples, design, compare=None, shrink=False):
         "size_factors": dict(zip(counts.columns, np.frombuffer(factors).tolist())),
         "genes_refitted": int(info[0]),
         "mean_count_filter": info[1],
+        "alpha": float(alpha),
+        "lfc_threshold": float(lfc_threshold),
     }
     if shrink:
         result.attrs["prior_scale"] = info[2]

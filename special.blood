@@ -113,6 +113,14 @@ pub fn normal_two_sided(z: f64) -> f64 {
     std.f64.erfc(std.f64.abs(z) / 1.4142135623730951)
 }
 
+/// P-value for a change larger than `minimum` in either direction, given an estimate and its standard
+/// error: DESeq2's `greaterAbs` test. With a minimum of 0 this is the ordinary two-sided test.
+pub fn normal_beyond(change: f64, se: f64, minimum: f64) -> f64 {
+    let size: f64 = std.f64.abs(change)
+    let root: f64 = 1.4142135623730951
+    0.5 * std.f64.erfc((size - minimum) / se / root) + 0.5 * std.f64.erfc((size + minimum) / se / root)
+}
+
 /// Continued fraction of the incomplete beta function (modified Lentz).
 fn beta_fraction(a: f64, b: f64, x: f64) -> f64 {
     let tiny: f64 = 1e-300

@@ -19,6 +19,10 @@ results.sort_values("padj").head(20)
   they hold whole numbers. Write `number(age)` for a measurement, and center and scale large ones.
 - **compare:** `(group, reference)`. A positive fold change means higher in the first. It is required,
   so that the direction is never a surprise.
+- **alpha:** the adjusted p-value cutoff you will use, 0.1 by default. All genes stay in the result; the
+  filtering step aims to find the most genes at this cutoff.
+- **lfc_threshold:** tests for a change larger than this log2 fold change, instead of any change. For more
+  than 1.5 times, up or down, use `numpy.log2(1.5)`.
 - **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
 
 The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN marks values DESeq2

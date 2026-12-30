@@ -1,5 +1,4 @@
-// The whole analysis, equivalent to `results(DESeq(dds))` in DESeq2 (LGPL >= 3) with default
-// settings.
+// The whole analysis, equivalent to `results(DESeq(dds), alpha, lfcThreshold)` in DESeq2 (LGPL >= 3).
 namespace deseq2.results
 
 /// Outliers are replaced only where at least this many samples have the same factors.
@@ -35,9 +34,20 @@ fn keeps_p_value(c: deseq2.counts.Counts, distances: Vec<f64>, gene: u64) -> boo
     larger >= 3
 }
 
+/// The analysis with DESeq2's default cutoffs.
 pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
     deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} { run_with(c, d, 0.1, 0.0)? }
+
+/// `alpha` is the adjusted p-value cutoff that the filtering aims for. `minimum` is the log2 fold
+/// change that the p-values test against: small ones mean a change larger than that.
+pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, minimum: f64) -> Results fails {
+    deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
+    if !(alpha > 0.0 && alpha < 1.0) { fail deseq2.design.BadDesign { reason: "the significance cutoff must be between 0 and 1" } }
+    if !(minimum >= 0.0 && minimum < std.f64.INFINITY) {
+        fail deseq2.design.BadDesign { reason: "the minimum fold change must be a log2 value of 0 or more" }
+    }
     let n: u64 = c.samples.len()
     let p: u64 = d.p
     let factors = deseq2.size_factors.estimate(c)?
@@ -109,7 +119,7 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
         }
         let outlier: bool = worst[gene] > cutoff && !(d.two_groups && keeps_p_value(c, distances, gene))
         stat.push(z)
-        pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else { deseq2.special.normal_two_sided(z) })
+        pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else if minimum > 0.0 { deseq2.special.normal_beyond(change[gene], se[gene], minimum) } else { deseq2.special.normal_two_sided(z) })
     }
     // Genes left without any reads by the replacement count as unchanged.
     for gene in flagged {
@@ -120,7 +130,7 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
             pvalue[gene] = 1.0
         }
     }
-    let adjusted = deseq2.adjust.adjust(base_mean, pvalue, 0.1)
+    let adjusted = deseq2.adjust.adjust(base_mean, pvalue, alpha)
     Results {
         base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, factors,
         padj: adjusted.padj.clone(), refitted, threshold: adjusted.threshold,

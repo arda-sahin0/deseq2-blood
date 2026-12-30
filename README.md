@@ -58,6 +58,17 @@ is compared; without a design, the second column is used.
 - `number(age)` treats a column as a measurement. Its fold change is per unit. R loses accuracy when
   such values are large, so compare with R only after centering and scaling them, as DESeq2 advises.
 
+## Cutoffs
+
+- `--alpha 0.05` sets the adjusted p-value cutoff you will use, like `alpha` in R's `results()`. The
+  default is 0.1. All genes stay in the table; the filtering step aims to find the most at this cutoff.
+- `--lfc 0.585` tests for a change larger than this log2 fold change, instead of any change, like
+  `lfcThreshold` in R. 0.585 is 1.5 times and 1 is 2 times, up or down. This is stricter, and sounder
+  than testing for any change and then dropping small ones. It does not affect `--shrink`'s columns.
+
+With 4 significance and 4 fold change cutoffs each on six studies, two of them real, the significant
+genes were the same as DESeq2's in all 96 cases.
+
 ## Use from Python
 
 `from deseq2_blood import deseq2` takes pandas tables and returns one. [python/README.md](python/README.md)
@@ -100,8 +111,8 @@ even where outliers were replaced.
 - Parametric trend only. Where DESeq2 would fall back to a local regression, this stops with an error.
 - Search step counts can differ from R's, because rounding moves the stopping point slightly. The
   dispersions themselves agreed to about 1 part in a million or better on four simulated datasets.
-- Default DESeq2 settings only: Wald test, adjusted p-value cutoff 0.1 for the filtering step, no
-  fold change threshold.
+- Wald test only, not the likelihood ratio test. The fold change threshold tests for a larger change in
+  either direction (`altHypothesis = "greaterAbs"`), not for a smaller one or one direction.
 - When the standard fit does not converge, DESeq2 uses R's `optim`, which stops a little early; this
   finds the exact maximum. Differences are usually tiny, but for genes with reads in only a sample or
   two the likelihood is almost flat, and fold changes and p-values can differ visibly. In one simulated

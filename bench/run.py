@@ -1,6 +1,6 @@
 """Times the Blood port against R's DESeq2 and compares their results.
 
-Usage: run.py [--shrink] DESEQ2_BINARY PREFIX:REPEATS[:DESIGN[:GROUP:REFERENCE]] ...
+Usage: run.py [--shrink] [--alpha X] [--lfc T] DESEQ2_BINARY PREFIX:REPEATS[:DESIGN[:GROUP:REFERENCE]] ...
 PREFIX comes from make_input.py or prepare_real.py. DESIGN is such as "batch + condition". Runs are strictly one after another. Both programs use one core.
 """
 import os
@@ -11,6 +11,13 @@ import time
 here = pathlib.Path(__file__).resolve().parent
 shrink = [a for a in sys.argv if a == "--shrink"]
 sys.argv = [a for a in sys.argv if a != "--shrink"]
+cutoffs, alpha = [], 0.1
+for option in ("--alpha", "--lfc"):
+    if option in sys.argv:
+        at = sys.argv.index(option)
+        cutoffs += sys.argv[at:at + 2]
+        alpha = float(sys.argv[at + 1]) if option == "--alpha" else alpha
+        del sys.argv[at:at + 2]
 
 
 def timed(command, stdout_path):
@@ -53,7 +60,7 @@ def compare(prefix):
                 d = abs(x - y) / abs(x) if x else abs(y)
                 worst[c] = max(worst.get(c, 0.0), d)
                 over += c == "pvalue" and d > 1e-3
-    hits = [{g for g, v in t.items() if v["padj"] not in ("NA", "NaN") and float(v["padj"]) < 0.1} for t in (r, b)]
+    hits = [{g for g, v in t.items() if v["padj"] not in ("NA", "NaN") and float(v["padj"]) < alpha} for t in (r, b)]
     print(f"  answers: significant R {len(hits[0])}, Blood {len(hits[1])}, in only one list {len(hits[0] ^ hits[1])}; "
           f"NA mismatches {missing}; p-values off by >0.1%: {over}; largest relative difference "
           + ", ".join(f"{c} {v:.0e}" for c, v in worst.items()), flush=True)
@@ -80,11 +87,11 @@ def compare_shrunk(prefix):
 
 for item in sys.argv[2:]:
     prefix, repeats, *design = item.split(":")
-    name = "_".join([prefix, *design[1:]])
+    name = "_".join([prefix, *design[1:], *(["cutoffs"] if cutoffs else [])])
     for i in range(int(repeats)):
-        s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design, *shrink], name + "_b.tsv")
+        s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design, *shrink, *cutoffs], name + "_b.tsv")
         print(f"{name} run {i + 1}: Blood total {s:.2f} s, {m:.0f} MB", flush=True)
-        s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *design, *shrink], name + "_rlog")
+        s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *design, *shrink, *cutoffs], name + "_rlog")
         print(f"{name} run {i + 1}: R     total {s:.2f} s, {m:.0f} MB; {open(name + '_rlog').read().strip()}", flush=True)
     compare(name)
     if shrink:

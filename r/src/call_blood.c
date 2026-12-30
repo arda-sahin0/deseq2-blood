@@ -11,13 +11,13 @@
 extern int32_t deseq2_run(
     const uint64_t *counts, size_t counts_len, const uint8_t *samples, size_t samples_len,
     const uint8_t *formula, size_t formula_len, const uint8_t *group, size_t group_len,
-    const uint8_t *reference, size_t reference_len, int32_t shrink, double *table, size_t table_len,
+    const uint8_t *reference, size_t reference_len, int32_t shrink, double alpha, double minimum, double *table, size_t table_len,
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg(void);
 
 /* `counts` is a double matrix with genes as rows, already checked; `texts` holds the sample table,
    design, group and reference in UTF-8. Returns list(status, message, table, factors, info). */
-static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink) {
+static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP minimum) {
     size_t genes = (size_t) Rf_nrows(counts), n = (size_t) Rf_ncols(counts);
     const double *from = REAL(counts);
     uint64_t *values = (uint64_t *) R_alloc(genes * n, sizeof(uint64_t));
@@ -42,7 +42,7 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink) {
 
     int32_t status = deseq2_run(
         values, genes * n, text[0], length[0], text[1], length[1], text[2], length[2], text[3], length[3],
-        Rf_asLogical(shrink) == TRUE, rows, genes * COLUMNS, REAL(factors), n, REAL(info), 3, message, 2000);
+        Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), rows, genes * COLUMNS, REAL(factors), n, REAL(info), 3, message, 2000);
     const char *said = (const char *) message;
     if (status == 0) {
         said = blood_last_trap_msg();
@@ -60,7 +60,7 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink) {
     return result;
 }
 
-static const R_CallMethodDef methods[] = {{"call_blood", (DL_FUNC) &call_blood, 3}, {NULL, NULL, 0}};
+static const R_CallMethodDef methods[] = {{"call_blood", (DL_FUNC) &call_blood, 5}, {NULL, NULL, 0}};
 
 void R_init_deseq2blood(DllInfo *dll) {
     R_registerRoutines(dll, NULL, methods, NULL, NULL);

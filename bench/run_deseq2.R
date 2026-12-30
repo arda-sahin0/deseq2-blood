@@ -1,11 +1,22 @@
 # Usage: Rscript run_deseq2.R PREFIX [DESIGN [GROUP REFERENCE]]. Writes PREFIX_r.tsv, or
 # PREFIX_GROUP_REFERENCE_r.tsv, and prints seconds for each part.
+# With --alpha X or --lfc T, uses those cutoffs in results() and adds "_cutoffs" to the file name.
 # With --shrink, adds the columns shrunkLFC and shrunkSD from lfcShrink(type = "apeglm").
 # DESIGN is written as for the Blood program: "batch + number(age) + condition"; the last is compared.
 t0 <- proc.time()[["elapsed"]]
 suppressPackageStartupMessages(library(DESeq2))
 t1 <- proc.time()[["elapsed"]]
 args <- setdiff(commandArgs(TRUE), "--shrink")
+cutoffs <- c("--alpha" = 0.1, "--lfc" = 0)
+own <- FALSE
+for (option in names(cutoffs)) {
+  at <- match(option, args)
+  if (!is.na(at)) {
+    cutoffs[option] <- as.numeric(args[at + 1])
+    args <- args[-(at + 0:1)]
+    own <- TRUE
+  }
+}
 shrink <- "--shrink" %in% commandArgs(TRUE)
 prefix <- args[1]
 design <- args[2]
@@ -24,7 +35,8 @@ t2 <- proc.time()[["elapsed"]]
 dds <- DESeq(DESeqDataSetFromMatrix(counts, samples, reformulate(terms)), quiet = TRUE)
 pair <- args[-(1:2)]
 chosen <- length(pair) == 2
-res <- as.data.frame(if (chosen) results(dds, contrast = c(tail(terms, 1), pair)) else results(dds))
+res <- as.data.frame(if (chosen) results(dds, contrast = c(tail(terms, 1), pair), alpha = cutoffs[["--alpha"]], lfcThreshold = cutoffs[["--lfc"]])
+                     else results(dds, alpha = cutoffs[["--alpha"]], lfcThreshold = cutoffs[["--lfc"]]))
 if (shrink) {
   fitted <- dds
   last <- length(resultsNames(dds))
@@ -42,5 +54,5 @@ if (shrink) {
 t3 <- proc.time()[["elapsed"]]
 res$dispersion <- dispersions(dds)
 res[] <- lapply(res, function(v) sprintf("%.17g", v))
-write.table(res, paste0(paste(c(prefix, if (chosen) pair), collapse = "_"), "_r.tsv"), sep = "\t", quote = FALSE)
+write.table(res, paste0(paste(c(prefix, if (chosen) pair, if (own) "cutoffs"), collapse = "_"), "_r.tsv"), sep = "\t", quote = FALSE)
 cat(sprintf("load %.2f read %.2f analysis %.2f\n", t1 - t0, t2 - t1, t3 - t2))

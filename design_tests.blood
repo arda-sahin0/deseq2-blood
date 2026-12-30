@@ -9,6 +9,11 @@ fn same(got: f64, want: str, tol: f64) -> bool { deseq2.dispersion_checks.same(g
 fn compare(name: str, formula: str, pair: Vec<str>, tol: f64) -> u64 needs { std.sys.Fs } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} { compare_at(name, formula, pair, tol, 0.1, 0.0)? }
+
+fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, minimum: f64) -> u64 needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
     let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${name}_samples.tsv")?, c.samples, formula)?
@@ -17,7 +22,8 @@ fn compare(name: str, formula: str, pair: Vec<str>, tol: f64) -> u64 needs { std
         deseq2.design.choose(mut d, pair[0], pair[1])?
         saved.push("_${pair[0]}_${pair[1]}")
     }
-    let r = deseq2.results.run(c, d)?
+    if minimum > 0.0 { saved.push("_cutoffs") }
+    let r = deseq2.results.run_with(c, d, alpha, minimum)?
     // R leaves out the header of the gene column.
     let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
     let off: Vec<bool> = Vec.filled<bool>(400, false)
@@ -41,6 +47,28 @@ test "several factors and a number match R" {
     provide { std.sys.Host } {
         // The few genes that are off went through R's `optim`, which stops early.
         assert compare("mixed", "batch + number(age) + condition", [], 0.002)? <= 6
+    }
+}
+
+test "custom cutoffs match R" {
+    provide { std.sys.Host } {
+        assert compare_at("four", "condition", [], 0.0001, 0.05, 0.5)? == 0
+        assert compare_at("mixed", "batch + number(age) + condition", ["low", "ctl"], 0.004, 0.05, 0.5)? <= 12
+    }
+}
+
+fn refuses(alpha: f64, minimum: f64) -> bool needs { std.sys.Fs } {
+    compare_at("four", "condition", [], 1.0, alpha, minimum) catch {
+        deseq2.design.BadDesign { reason } => return reason.contains("must be"),
+        _ => return false,
+    }
+    false
+}
+
+test "impossible cutoffs are refused" {
+    provide { std.sys.Host } {
+        assert refuses(0.0, 0.0) && refuses(1.0, 0.0) && refuses(std.f64.NAN, 0.0)
+        assert refuses(0.05, -1.0) && refuses(0.05, std.f64.NAN) && refuses(0.05, std.f64.INFINITY)
     }
 }
 
