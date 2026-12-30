@@ -11,3 +11,10 @@ __pycache__/
 /python/build/
 /python/dist/
 *.egg-info/
+
+# R package: the compiled library and build leftovers
+/r/src/*.a
+/r/src/*.o
+/r/src/*.so
+*.Rcheck/
+/*.tar.gz

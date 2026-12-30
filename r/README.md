@@ -1,0 +1,49 @@
+# deseq2blood
+
+DESeq2 differential expression analysis in R, computed by a port of DESeq2 to Blood.
+
+```r
+library(deseq2blood)
+
+res <- deseq2(counts, samples, ~ batch + condition,
+              contrast = c("condition", "treated", "control"), shrink = TRUE)
+head(res[order(res$padj), ])
+```
+
+It takes the same inputs as DESeq2: a count matrix with genes as rows, a data frame of samples, a design
+formula and a contrast. If you already have a `DESeqDataSet`, pass it instead:
+
+```r
+res <- deseq2(dds)   # like results(DESeq(dds))
+```
+
+The result is a data frame with the columns of `results(DESeq(dds))`, plus `dispersion`. `shrink = TRUE`
+adds `shrunkLFC` and `shrunkSD`, close to `lfcShrink(type = "apeglm")`. See `?deseq2` for the rest.
+
+As in DESeq2, numeric columns are measurements, so make batch numbers a `factor()`; the first level of a
+factor is its reference; and without a contrast, the last level of the last variable is compared with its
+first. Samples are matched by name when `samples` has row names. Interactions, design matrices, weights
+and normalization factors are not supported and stop with an error; the project's main README lists the
+other limits.
+
+## Small differences from DESeq2
+
+DESeq2's own fold changes move slightly when the levels of another factor, such as batch, are listed in a
+different order, because its search stops a little early. This port finds the exact answer. On the airway
+study, 38 genes' fold changes differed by more than 0.1% (at most 3%) for this reason; with batches in
+the order of the samples, none did. The significant genes were the same either way.
+
+## Build, install and test
+
+Needs Linux x86-64 (or WSL), R 4.1 or later with a C compiler, Blood 0.0.28 and Clang. From the project
+folder:
+
+```sh
+sh tools/build_r.sh
+R CMD INSTALL --preclean --clean r
+Rscript -e 'testthat::test_local("r", load_package = "installed")'
+```
+
+`R CMD check` gives two warnings: the package contains a compiled library, and that library can call
+`_exit` and `printf`, which come with Blood's runtime. Both would need sorting out before submitting
+the package to CRAN or Bioconductor.

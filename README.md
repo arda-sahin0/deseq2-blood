@@ -18,6 +18,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
 | Fold change shrinkage | Done, close to apeglm 1.28.0 (see "Shrinkage") |
 | Python package | Done, gives exactly the command line's numbers (see [python/](python/README.md)) |
+| R package | Done, same significant genes as DESeq2 on two real studies (see [r/](r/README.md)) |
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
@@ -62,6 +63,11 @@ is compared; without a design, the second column is used.
 `from deseq2_blood import deseq2` takes pandas tables and returns one. [python/README.md](python/README.md)
 shows how to build, install and use it. It calls the same code through `library.blood`, which exports the
 analysis as a C function that other languages can use too.
+
+## Use from R
+
+`deseq2blood::deseq2()` takes the same inputs as DESeq2, including a `DESeqDataSet`, and returns a data
+frame. [r/README.md](r/README.md) shows how to build, install and use it.
 
 ## Shrinkage
 
