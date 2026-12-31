@@ -9,6 +9,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Stage | State |
 |---|---|
 | Read a tab-separated count table | Done |
+| Salmon and kallisto results | Done, matches R's DESeq2 1.46.0 (see "Salmon and kallisto") |
 | Size factors (median of ratios) | Done, matches R's DESeq2 1.46.0 and an independent Python calculation |
 | `lgamma`, `digamma`, `trigamma` | Done, checked against mpmath |
 | Dispersion estimation | Done, matches R's DESeq2 1.46.0 (see limits below) |
@@ -70,6 +71,30 @@ is compared; without a design, the second column is used.
   factor. As in R, a gene without reads in either chosen group is then reported as unchanged (p = 1).
 - `number(age)` treats a column as a measurement. Its fold change is per unit. R loses accuracy when
   such values are large, so compare with R only after centering and scaling them, as DESeq2 advises.
+
+## Salmon and kallisto
+
+These programs estimate reads per transcript, while DESeq2 needs whole counts per gene. In R, tximport bridges the
+gap. Here `--genes` does, with the results folder in place of COUNTS.tsv:
+
+```sh
+~/.blood/bin/blood run -- QUANTS SAMPLES.tsv "batch + condition" --genes TRANSCRIPTS.tsv --ignore-version
+```
+
+- QUANTS has one folder per sample, named as in SAMPLES.tsv, with Salmon's `quant.sf` or kallisto's
+  `abundance.tsv` in it (not compressed).
+- TRANSCRIPTS.tsv has a transcript, a tab and its gene on each line. Transcripts it does not list are left out,
+  and the program says how many.
+- `--ignore-version` matches `ENST01.2` in the results to `ENST01` in TRANSCRIPTS.tsv, and `--ignore-after-bar`
+  matches `ENST01|more|text` to it.
+
+As with `DESeqDataSetFromTximport`, the counts are rounded and corrected for each gene's average transcript length
+in each sample, so a switch to longer transcripts does not look like higher expression.
+
+On three simulated studies of 700 to 15,000 genes, the significant genes were the same as DESeq2's, with p-values
+within 0.002%. No real Salmon or kallisto results have been tried yet, and the sums per gene were compared with a
+separate R script that follows tximport's method, not with tximport itself.
+`tools/save_transcript_results.R` makes that comparison too where tximport is installed.
 
 ## Interactions
 
@@ -152,7 +177,10 @@ the 47,401 genes were within 0.0001 and 99% within about 0.003 on the log2 scale
 
 - **Small gaps:** apeglm's search stops slightly early; this one finds the exact peak.
 - **Two peaks:** for a few genes, "almost no change" and "a large change" fit about equally well. This
-  port always reports the one near zero. apeglm usually does too, but differed clearly in 5 genes.
+  port always reports the one near zero. apeglm usually does too, but differed clearly in 5 genes. It is more
+  common with extreme outliers: in a simulated study of 15,000 genes with many of them, 147 genes differed by more
+  than 0.05, and in 102 of these apeglm's value fitted better. All
+  but one were genes that neither program gives a p-value, because of the outlier.
 - **Emptied genes, on purpose:** when outlier replacement leaves a gene without reads, DESeq2 gives it a
   standard error of 0. In apeglm that can collapse the prior and wrongly shrink other genes to zero.
   This port leaves such genes out when setting the prior.
@@ -163,7 +191,7 @@ even where outliers were replaced.
 
 ## Limits
 
-- No observation weights, and at least one more sample than coefficients.
+- No observation weights or normalization factors of your own, and at least one more sample than coefficients.
 - With 1 to 3 more samples than coefficients, DESeq2 compares the data with random numbers from a fixed
   seed. `small_study_tables.blood` holds those exact simulations, made with R 4.5.2.
 - The dispersion trend cannot be chosen (`fitType`). Where the usual curve `asympt + extra / mean` does not
@@ -266,12 +294,17 @@ Rscript tools/save_deseq2_stages.R
 `testdata/designs/` holds four datasets with richer designs or very few samples, made by
 `tools/make_design_input.py`, and R's results for them, saved by `tools/save_design_results.sh`.
 
+`testdata/transcripts/` holds simulated Salmon results (300 genes, groups of 7 and 4), made by
+`tools/make_transcript_input.py`, and R's results for them, saved by `tools/save_transcript_results.R`.
+
 ## License
 
 LGPL version 3 or later. `dispersion.blood`, `wald.blood`, `outliers.blood`, `adjust.blood` and
 `results.blood` are ported from DESeq2, by Michael Love, Constantin Ahlmann-Eltze,
 Kwame Forbes, Simon Anders and Wolfgang Huber, which has the same license. This is a modified version in
-another language, and not their work: please do not report its problems to them.
+another language, and not their work: please do not report its problems to them. The same goes for
+`transcripts.blood`, which is adapted from tximport, by Michael Love, Charlotte Soneson, Mark Robinson and others
+(LGPL version 2 or later).
 
 The full text is in [COPYING.LESSER](COPYING.LESSER), which adds permissions to the GPL version 3 in
 [COPYING](COPYING). There is no warranty. The ready-made packages also contain parts of Blood, whose notices

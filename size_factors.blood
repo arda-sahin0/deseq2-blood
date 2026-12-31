@@ -11,7 +11,8 @@ pub fn median(move xs: Vec<f64>) -> f64 requires xs.len() > 0 {
 }
 
 /// Median-of-ratios size factors (DESeq2 `estimateSizeFactors(type = "ratio")`): one per sample.
-/// Genes with a zero in any sample are left out.
+/// Genes with a zero in any sample are left out. With transcript lengths, the counts are first corrected for
+/// them, and the factors are scaled to a geometric mean of 1 (`estimateNormFactors`).
 pub fn estimate(c: deseq2.counts.Counts, threads: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { NoUsableGenes } {
     let n: u64 = c.samples.len()
     let logs: Vec<f64> = Vec.new<f64>()
@@ -24,6 +25,7 @@ pub fn estimate(c: deseq2.counts.Counts, threads: u64) -> Vec<f64> needs { std.t
         let start: u64 = logs.len()
         for s in 0..n {
             let l: f64 = deseq2.vector.ln(c.at(g, s).to_f64())
+            if !c.lengths.is_empty() { l = l - std.f64.ln(c.lengths[g * n + s]) }
             logs.push(l)
             sum = sum + l
         }
@@ -32,9 +34,43 @@ pub fn estimate(c: deseq2.counts.Counts, threads: u64) -> Vec<f64> needs { std.t
         used = used + 1
     }
     if used == 0 { fail NoUsableGenes {} }
-    std.tasks.for_n_bounded(n, deseq2.parallel.workers(threads), { (s: u64) -> f64 =>
+    let factors: Vec<f64> = std.tasks.for_n_bounded(n, deseq2.parallel.workers(threads), { (s: u64) -> f64 =>
         let column: Vec<f64> = Vec.with_capacity<f64>(used)
         for g in 0..used { column.push(logs[g * n + s]) }
         std.f64.exp(median(move column))
     })
+    if !c.lengths.is_empty() {
+        let mean: f64 = 0.0
+        for f in factors { mean = mean + std.f64.ln(f) / n.to_f64() }
+        for s in 0..n { factors[s] = factors[s] / std.f64.exp(mean) }
+    }
+    factors
+}
+
+/// What to divide the counts by: `sizes` itself, one per sample, or with transcript lengths one value per gene
+/// and sample, laid out like the counts. Use `row` to read either.
+pub fn with_lengths(c: deseq2.counts.Counts, sizes: Vec<f64>) -> Vec<f64> {
+    if c.lengths.is_empty() { return sizes.clone() }
+    let n: u64 = c.samples.len()
+    let out: Vec<f64> = Vec.with_capacity<f64>(c.lengths.len())
+    for g in 0..c.genes.len() {
+        let mean: f64 = 0.0
+        for s in 0..n { mean = mean + std.f64.ln(c.lengths[g * n + s]) / n.to_f64() }
+        for s in 0..n { out.push(sizes[s] * std.f64.exp(std.f64.ln(c.lengths[g * n + s]) - mean)) }
+    }
+    out
+}
+
+/// The factors of one gene, from one value per sample or one per gene and sample.
+pub fn row(factors: Vec<f64>, gene: u64, n: u64) -> [f64] from { factors } {
+    let at: u64 = if factors.len() == n { 0 } else { gene * n }
+    factors[at..at + n]
+}
+
+/// The factors of the chosen genes only.
+pub fn pick(factors: Vec<f64>, genes: Vec<u64>, n: u64) -> Vec<f64> {
+    if factors.len() == n { return factors.clone() }
+    let out: Vec<f64> = Vec.with_capacity<f64>(genes.len() * n)
+    for gene in genes { for s in 0..n { out.push(factors[gene * n + s]) } }
+    out
 }

@@ -19,6 +19,50 @@ fn values_after(args: [str], at: u64, count: u64) -> Vec<str> fails { deseq2.des
     out
 }
 
+/// Reads each sample's Salmon or kallisto file, `FOLDER/SAMPLE/quant.sf` or `FOLDER/SAMPLE/abundance.tsv`, for
+/// the samples of the sample table, and sums them per gene.
+fn read_transcripts(folder: str, sample_path: str, gene_path: str, shorten: str) -> deseq2.counts.Counts needs { std.sys.Fs, std.sys.Stdio } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable
+} {
+    if !std.sys.Fs.exists(gene_path)? {
+        std.sys.Stdio.eprintln("there is no file $gene_path")
+        fail deseq2.counts.BadTable { line: 1, reason: "there is no file $gene_path" }
+    }
+    let samples: Vec<str> = Vec.new<str>()
+    let sample_text = std.sys.Fs.read_text(sample_path)?
+    let lines = sample_text.lines()
+    for i in 1..lines.len() { if !lines[i].is_empty() { samples.push(lines[i].split("\t")[0].clone()) } }
+    if samples.is_empty() {
+        std.sys.Stdio.eprintln("$sample_path lists no samples")
+        fail deseq2.counts.BadTable { line: 1, reason: "no samples" }
+    }
+    let files: Vec<deseq2.transcripts.Estimates> = Vec.new<deseq2.transcripts.Estimates>()
+    for sample in samples {
+        let path: str = "$folder/$sample/quant.sf"
+        if !std.sys.Fs.exists(path)? { path = "$folder/$sample/abundance.tsv" }
+        if !std.sys.Fs.exists(path)? {
+            std.sys.Stdio.eprintln("sample $sample has neither $folder/$sample/quant.sf nor $folder/$sample/abundance.tsv")
+            fail deseq2.counts.BadTable { line: 1, reason: "no file for sample $sample" }
+        }
+        let text = std.sys.Fs.read_text(path)?
+        files.push(deseq2.transcripts.parse(text) catch {
+            deseq2.counts.BadTable { line, reason } => {
+                std.sys.Stdio.eprintln("$path, line $line: $reason")
+                fail deseq2.counts.BadTable { line, reason }
+            }
+        })
+    }
+    let table = std.sys.Fs.read_text(gene_path)?
+    let made = deseq2.transcripts.summarise(files, samples, table, shorten) catch {
+        deseq2.counts.BadTable { line, reason } => {
+            std.sys.Stdio.eprintln(reason)
+            fail deseq2.counts.BadTable { line, reason }
+        }
+    }
+    std.sys.Stdio.eprintln("${files[0].names.len()} transcripts summed to ${made.counts.genes.len()} genes; ${made.unlisted} transcripts are not in $gene_path and were left out")
+    made.counts.clone()
+}
+
 /// With a count table: one size factor per sample. With a sample table too: the full analysis.
 pub fn main() fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
@@ -30,6 +74,8 @@ pub fn main() fails {
         let minimum: f64 = 0.0
         let threads: u64 = 0
         let simpler: str = ""
+        let gene_path: str = ""
+        let shorten: str = ""
         let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
             group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
         }
@@ -39,6 +85,18 @@ pub fn main() fails {
         while at < given.len() {
             if given[at] == "--shrink" {
                 shrink = true
+            } else if given[at] == "--ignore-version" {
+                shorten = "."
+            } else if given[at] == "--ignore-after-bar" {
+                shorten = "|"
+            } else if given[at] == "--genes" {
+                let value = values_after(given, at, 1) catch { _ => Vec.new<str>() }
+                if value.is_empty() {
+                    std.sys.Stdio.eprintln("--genes needs a file after it, with a transcript and its gene on each line")
+                    fail deseq2.design.BadDesign { reason: "--genes needs a file after it" }
+                }
+                gene_path = value[0].clone()
+                at = at + 1
             } else if given[at] == "--alpha" || given[at] == "--lfc" {
                 let value: f64 = number_after(given, at) catch {
                     deseq2.design.BadDesign { reason } => {
@@ -83,6 +141,10 @@ pub fn main() fails {
             }
             at = at + 1
         }
+        if (gene_path.is_empty() && !shorten.is_empty()) || (!gene_path.is_empty() && args.len() == 1) {
+            std.sys.Stdio.eprintln("Salmon and kallisto results need a folder, a sample table and --genes")
+            fail deseq2.design.BadDesign { reason: "Salmon and kallisto results need a folder, a sample table and --genes" }
+        }
         if args.len() < 1 || args.len() == 4 || args.len() > 5 {
             std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--within FACTOR VALUE] [--between FACTOR GROUP REFERENCE] [--reduced DESIGN] [--alpha 0.05] [--lfc 0.585] [--shrink] [--threads N]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
@@ -95,15 +157,22 @@ pub fn main() fails {
             std.sys.Stdio.eprintln("--alpha sets the adjusted p-value cutoff you will use (default 0.1), which the filtering then aims for.")
             std.sys.Stdio.eprintln("--lfc tests for a change larger than this log2 fold change, instead of any change; 0.585 means 1.5 times.")
             std.sys.Stdio.eprintln("--shrink adds fold changes pulled toward zero where the data are weak, for ranking and plots.")
+            std.sys.Stdio.eprintln("For Salmon or kallisto results, give their folder instead of COUNTS.tsv, and --genes TRANSCRIPTS.tsv, which has")
+            std.sys.Stdio.eprintln("a transcript, a tab and its gene on each line. The folder has one folder per sample of SAMPLES.tsv, holding")
+            std.sys.Stdio.eprintln("quant.sf or abundance.tsv. --ignore-version matches ENST01.2 to ENST01, --ignore-after-bar ENST01|x to ENST01.")
             std.sys.Stdio.eprintln("--threads sets how many processor threads to use (default all); the results are the same.")
             return
         }
-        let count_text = std.sys.Fs.read_text(args[0])?
-        let counts = deseq2.counts.parse_tsv(count_text) catch {
-            deseq2.counts.BadTable { line, reason } => {
-                std.sys.Stdio.eprintln("${args[0]}, line $line: $reason")
-                fail deseq2.counts.BadTable { line, reason }
+        let counts = if gene_path.is_empty() {
+            let count_text = std.sys.Fs.read_text(args[0])?
+            deseq2.counts.parse_tsv(count_text) catch {
+                deseq2.counts.BadTable { line, reason } => {
+                    std.sys.Stdio.eprintln("${args[0]}, line $line: $reason")
+                    fail deseq2.counts.BadTable { line, reason }
+                }
             }
+        } else {
+            read_transcripts(args[0], args[1], gene_path, shorten)?
         }
         let out: str = ""
         if args.len() == 1 {

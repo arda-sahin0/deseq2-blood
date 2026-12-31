@@ -29,6 +29,17 @@ formula and a contrast. If you already have a `DESeqDataSet`, pass it instead:
 res <- deseq2(dds)   # like results(DESeq(dds))
 ```
 
+For Salmon or kallisto results, pass what tximport returns (this is newer than release 0.1.0, so it needs a build
+from the source code for now):
+
+```r
+txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene)
+res <- deseq2(txi, samples, ~ condition)
+```
+
+As with `DESeqDataSetFromTximport`, the counts are rounded and corrected for average transcript length. A
+`DESeqDataSet` made that way works too.
+
 The result is a data frame with the columns of `results(DESeq(dds))`, plus `dispersion`. `shrink = TRUE`
 adds `shrunkLFC` and `shrunkSD`, close to `lfcShrink(type = "apeglm")`. `alpha` and `lfcThreshold` work as
 in DESeq2's `results()`. See `?deseq2` for the rest.
@@ -39,7 +50,7 @@ the results are the same.
 As in DESeq2, numeric columns are measurements, so make batch numbers a `factor()`; the first level of a
 factor is its reference; and without a contrast, the last level of the last variable is compared with its
 first. Samples are matched by name when `samples` has row names. Design matrices, weights
-and normalization factors are not supported and stop with an error; the project's main README lists the
+and normalization factors of your own are not supported and stop with an error; the project's main README lists the
 other limits.
 
 ## Three or more groups

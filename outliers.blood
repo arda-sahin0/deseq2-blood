@@ -69,10 +69,11 @@ fn cooks_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design,
     let size = cell_sizes(d)
     let out: Vec<f64> = Vec.with_capacity<f64>((to - from) * n)
     for gene in from..to {
+        let own_factors: view [f64] = deseq2.size_factors.row(factors, gene, n)
         let normal: Vec<f64> = Vec.with_capacity<f64>(n)
         let sum: f64 = 0.0
         for i in 0..n {
-            normal.push(c.at(gene, i).to_f64() / factors[i])
+            normal.push(c.at(gene, i).to_f64() / own_factors[i])
             sum = sum + normal[i]
         }
         let m: f64 = sum / n.to_f64()
@@ -112,14 +113,15 @@ pub fn replace(
     let names: Vec<str> = Vec.with_capacity<str>(genes.len())
     let values: Vec<u64> = Vec.with_capacity<u64>(genes.len() * n)
     for gene in genes {
+        let own_factors: view [f64] = deseq2.size_factors.row(factors, gene, n)
         names.push(c.genes[gene].clone())
         let normal: Vec<f64> = Vec.with_capacity<f64>(n)
-        for i in 0..n { normal.push(c.at(gene, i).to_f64() / factors[i]) }
+        for i in 0..n { normal.push(c.at(gene, i).to_f64() / own_factors[i]) }
         let mean: f64 = trimmed_mean(move normal, 0.2)
         for i in 0..n {
             let out: bool = replaceable[i] && distances[gene * n + i] > cutoff
-            values.push(if out { (mean * factors[i]).to_u64() } else { c.at(gene, i) })
+            values.push(if out { (mean * own_factors[i]).to_u64() } else { c.at(gene, i) })
         }
     }
-    deseq2.counts.Counts { genes: move names, samples: c.samples.clone(), values: move values }
+    deseq2.counts.Counts { genes: move names, samples: c.samples.clone(), values: move values, lengths: Vec.new<f64>() }
 }

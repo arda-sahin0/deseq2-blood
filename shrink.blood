@@ -244,8 +244,6 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design, r: deseq2.results.R
     let scale: f64 = prior_scale(r.estimate, r.se)
     let m = model(d)
     let cell = cells(m)
-    let offset: Vec<f64> = Vec.with_capacity<f64>(m.n)
-    for f in r.factors { offset.push(std.f64.ln(f)) }
     let genes: u64 = c.genes.len()
     let out: Shrunk = Shrunk { scale, change: Vec.with_capacity<f64>(genes), sd: Vec.with_capacity<f64>(genes) }
     let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (block: u64) -> Shrunk =>
@@ -253,13 +251,18 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design, r: deseq2.results.R
         let to: u64 = deseq2.parallel.end(block, genes)
         let part: Shrunk = Shrunk { scale, change: Vec.with_capacity<f64>(to - from), sd: Vec.with_capacity<f64>(to - from) }
         let y: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
+        let offset: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
         for gene in from..to {
             if std.f64.is_nan(r.dispersion[gene]) {
                 part.change.push(std.f64.NAN)
                 part.sd.push(std.f64.NAN)
                 continue
             }
-            for i in 0..m.n { y[i] = c.at(gene, i).to_f64() }
+            let factors: view [f64] = deseq2.size_factors.row(r.factors, gene, m.n)
+            for i in 0..m.n {
+                y[i] = c.at(gene, i).to_f64()
+                offset[i] = std.f64.ln(factors[i])
+            }
             let (b, s): (f64, f64) = mode_in(m, cell, y, offset, r.dispersion[gene], scale)
             part.change.push(b / LN2)
             part.sd.push(s / LN2)

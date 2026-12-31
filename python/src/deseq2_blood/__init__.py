@@ -1,4 +1,6 @@
 """DESeq2 differential expression analysis for pandas tables, computed by the Blood port."""
+import os
+import pathlib
 import re
 
 import numpy as np
@@ -6,14 +8,14 @@ import pandas as pd
 
 from . import _library
 
-__all__ = ["deseq2"]
+__all__ = ["deseq2", "read_transcripts"]
 __version__ = "0.2.0"
 
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 
 
 def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0, within=None, between=None,
-           threads=None, reduced=None):
+           threads=None, reduced=None, lengths=None):
     """Find genes whose expression differs between two groups of samples.
 
     Parameters
@@ -51,6 +53,9 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         Makes the p-values those of a likelihood ratio test: whether the terms of `design` that are left
         out here matter at all. For any difference between three or more groups, use "batch" with the
         design "batch + condition", or "1" to leave out everything. Fold changes are still for `compare`.
+    lengths : DataFrame
+        Average transcript lengths, with the same rows and columns as `counts`, to correct for. For counts
+        made from Salmon or kallisto results: `read_transcripts` gives both.
 
     Returns
     -------
@@ -62,10 +67,11 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     if threads is not None and (isinstance(threads, bool) or int(threads) != threads or threads < 1):
         raise ValueError("threads must be a whole number of 1 or more")
     values = _check_counts(counts)
+    known = b"" if lengths is None else _check_lengths(lengths, counts)
     texts = _describe(counts, samples, design, compare, within, between, reduced)
     status, message, info, numbers, factors = _library.run(
         bytearray(values.tobytes()), *values.shape, texts, bool(shrink),
-        float(alpha), float(lfc_threshold), int(threads or 0),
+        float(alpha), float(lfc_threshold), int(threads or 0), known,
     )
     if status == _library.REFUSED:
         raise ValueError(message)
@@ -87,6 +93,119 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     if shrink:
         result.attrs["prior_scale"] = info[2]
     return result
+
+
+def read_transcripts(files, genes, ignore_version=False, ignore_after_bar=False):
+    """Read Salmon or kallisto results and sum them per gene, as tximport does for DESeq2.
+
+    Parameters
+    ----------
+    files : dict
+        For each sample name, its quant.sf (Salmon) or abundance.tsv (kallisto), or the folder that holds
+        it. Files compressed with gzip work too.
+    genes : DataFrame or path
+        The transcripts in the first column and their genes in the second; other columns are ignored. As a
+        path, a tab-separated file, with or without a header line.
+    ignore_version : bool
+        Drop everything from the first "." in the files' transcript names, so that ENST01.2 matches ENST01.
+    ignore_after_bar : bool
+        Drop everything from the first "|" in the files' transcript names.
+
+    Returns
+    -------
+    (counts, lengths)
+        Two DataFrames with one row per gene and one column per sample, for
+        `deseq2(counts, samples, design, lengths=lengths)`. `counts.attrs["unlisted"]` is how many
+        transcripts were left out because `genes` does not have them.
+    """
+    if ignore_version and ignore_after_bar:
+        raise ValueError("use ignore_version or ignore_after_bar, not both")
+    files = dict(files)
+    if not files:
+        raise ValueError("files is empty")
+    names, tables = None, []
+    for sample, path in files.items():
+        table = _read_estimates(path)
+        if names is None:
+            names, first = table.iloc[:, 0], sample
+        elif not names.equals(table.iloc[:, 0]):
+            raise ValueError(f"sample {sample!r} has other transcripts than {first!r}: use the same index for all samples")
+        tables.append(table.iloc[:, 1:].to_numpy(dtype=float))
+    abundance, reads, length = np.stack(tables, axis=2).transpose(1, 0, 2)
+    if not (np.isfinite(tables).all() and min(abundance.min(), reads.min(), length.min()) >= 0):
+        raise ValueError("abundances, read counts and lengths must be numbers of zero or more")
+
+    if not isinstance(genes, pd.DataFrame):
+        genes = pd.read_csv(genes, sep="\t", header=None, dtype=str, keep_default_na=False)
+    if genes.shape[1] < 2:
+        raise ValueError("genes needs two columns: transcripts and their genes")
+    # Like tximport, keep the first gene of a transcript that is listed twice.
+    table = pd.Series(genes.iloc[:, 1].astype(str).to_numpy(), index=genes.iloc[:, 0].astype(str))
+    table = table[~table.index.duplicated()]
+    short = names.str.split("." if ignore_version else "|", n=1, regex=False).str[0] if ignore_version or ignore_after_bar else names
+    owner = short.map(table)
+    listed = owner.notna().to_numpy()
+    if not listed.any():
+        raise ValueError(f"genes lists none of the transcripts, such as {names.iloc[0]!r}; it lists {table.index[-1]!r}. "
+                         "If only the ending differs, use ignore_version or ignore_after_bar")
+    order, at = np.unique(owner[listed].to_numpy(dtype=str), return_inverse=True)
+
+    def total(values):
+        out = np.zeros((len(order), len(files)))
+        np.add.at(out, at, values[listed])
+        return out
+
+    # The reads are summed with their rounding errors kept apart, close to R's extended precision. Without
+    # that, a sum that is exactly 45.5 could come out beside the half and round to another count than in R.
+    turn = pd.Series(at).groupby(at).cumcount().to_numpy()
+    kept = reads[listed]
+    by_turn = np.argsort(turn, kind="stable")
+    sums, lost = np.zeros((2, len(order), len(files)))
+    for some in np.split(by_turn, np.cumsum(np.bincount(turn))[:-1]):
+        gene, more = at[some], kept[some]
+        before = sums[gene]
+        after = before + more
+        added = after - before
+        lost[gene] += (before - (after - added)) + (more - added)
+        sums[gene] = after
+
+    weight = total(abundance)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lengths = np.where(weight > 0, total(abundance * length) / weight, np.nan)
+        # A sample without any abundance gets the geometric mean of the others, or the plain average length.
+        known = np.isfinite(lengths)
+        usual = np.exp(np.where(known, np.log(lengths), 0).sum(axis=1) / known.sum(axis=1))
+    plain = total(np.broadcast_to(length.mean(axis=1, keepdims=True), length.shape))[:, 0] / np.bincount(at)
+    lengths = np.where(known, lengths, np.where(known.any(axis=1), usual, plain)[:, None])
+    index = pd.Index(order.astype(object), name="gene")
+    counts = pd.DataFrame(np.rint(sums + lost).astype("int64"), index=index, columns=list(files))
+    counts.attrs["unlisted"] = int((~listed).sum())
+    return counts, pd.DataFrame(lengths, index=index, columns=list(files))
+
+
+def _read_estimates(path):
+    path = pathlib.Path(path)
+    if path.is_dir():
+        found = [path / name for name in ("quant.sf", "quant.sf.gz", "abundance.tsv", "abundance.tsv.gz") if (path / name).exists()]
+        if not found:
+            raise FileNotFoundError(f"{os.fspath(path)} has no quant.sf or abundance.tsv")
+        path = found[0]
+    table = pd.read_csv(path, sep="\t", dtype={"Name": str, "target_id": str}, keep_default_na=False)
+    for wanted in (["Name", "TPM", "NumReads", "EffectiveLength"], ["target_id", "tpm", "est_counts", "eff_length"]):
+        if set(wanted) <= set(table.columns):
+            return table[wanted]
+    raise ValueError(f"{os.fspath(path)} does not look like Salmon's quant.sf or kallisto's abundance.tsv")
+
+
+def _check_lengths(lengths, counts):
+    if not isinstance(lengths, pd.DataFrame):
+        raise TypeError("lengths must be a pandas DataFrame with the same rows and columns as counts")
+    if not (lengths.index.equals(counts.index) and lengths.columns.equals(counts.columns)):
+        raise ValueError("lengths must have the same genes and samples as counts, in the same order")
+    values = lengths.to_numpy(dtype=float, na_value=np.nan)
+    if not (np.isfinite(values).all() and (values > 0).all()):
+        raise ValueError("lengths must be numbers above zero, without missing values")
+    return values.astype("<f8", order="C").tobytes()
 
 
 def _check_counts(counts):

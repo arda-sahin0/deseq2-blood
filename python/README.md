@@ -59,6 +59,7 @@ experimental; this package passes the same tests there, and gives the same numbe
   than 1.5 times, up or down, use `numpy.log2(1.5)`.
 - **reduced:** a likelihood ratio test of the terms left out here, for example `reduced="batch"` to find
   genes that differ between any of three or more conditions. Fold changes are still for `compare`.
+- **lengths:** average transcript lengths to correct for, from `read_transcripts` (see below).
 - **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
 - **threads:** how many processor threads to use, all available ones if left out. The results are the same.
 
@@ -66,6 +67,23 @@ The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN
 leaves out on purpose. `results.attrs["size_factors"]` holds the size factors, and
 `results.attrs["dispersion_trend"]` says `"local"` where DESeq2's usual dispersion curve did not fit and a
 local regression took its place, as in DESeq2.
+
+## Salmon and kallisto
+
+This is newer than version 0.2.0, so until the next release it needs a build from the source code (see below).
+
+```python
+from deseq2_blood import deseq2, read_transcripts
+
+files = {name: f"quants/{name}" for name in samples.index}    # folders with quant.sf or abundance.tsv
+counts, lengths = read_transcripts(files, "transcripts.tsv", ignore_version=True)
+results = deseq2(counts, samples, "condition", compare=("treated", "control"), lengths=lengths)
+```
+
+`transcripts.tsv` has a transcript and its gene on each line; a DataFrame works too. `read_transcripts` does what
+tximport does in R: it sums the estimates per gene and works out each gene's average transcript length. Pass on
+`lengths`, or a switch to longer transcripts can look like higher expression. `counts.attrs["unlisted"]` says how
+many transcripts were left out because the table does not list them.
 
 ## Interactions
 
@@ -104,6 +122,7 @@ The project's main README lists what the port can and cannot do.
 ## License
 
 LGPL 3 or later. This is a modified version of DESeq2 1.46.0, by Michael Love, Constantin Ahlmann-Eltze, Kwame
-Forbes, Simon Anders and Wolfgang Huber, rewritten in another language; they have no part in it. The source is
+Forbes, Simon Anders and Wolfgang Huber, rewritten in another language; they have no part in it. Reading Salmon and
+kallisto results is adapted from tximport, by Michael Love, Charlotte Soneson, Mark Robinson and others. The source is
 at https://github.com/arda-sahin0/deseq2-blood. The compiled library also contains parts of Blood; see
 `BLOOD-NOTICES.txt`.

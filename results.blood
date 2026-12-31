@@ -17,6 +17,8 @@ pub struct Results {
     /// The fitted fold change, also where neither chosen group has reads.
     estimate: Vec<f64>,
     /// Size factors, one per sample.
+    sizes: Vec<f64>,
+    /// What the counts were divided by: the size factors, or with transcript lengths one value per gene and sample.
     factors: Vec<f64>,
     /// Genes refitted after replacing outlying counts.
     refitted: u64,
@@ -63,7 +65,8 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
     }
     let n: u64 = c.samples.len()
     let p: u64 = d.p
-    let factors = deseq2.size_factors.estimate(c, threads)?
+    let sizes = deseq2.size_factors.estimate(c, threads)?
+    let factors = deseq2.size_factors.with_lengths(c, sizes)
     let own = deseq2.dispersion.gene_wise(c, factors, d, threads)
     let trend = deseq2.dispersion.fit_trend(own)?
     let last = deseq2.dispersion.shrink(c, d, own, trend, threads)
@@ -96,11 +99,12 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
     let refitted: u64 = 0
     if !flagged.is_empty() {
         let sub = deseq2.outliers.replace(c, factors, distances, cutoff, flagged, replaceable)
-        let sub_own = deseq2.dispersion.gene_wise(sub, factors, d, threads)
+        let sub_factors = deseq2.size_factors.pick(factors, flagged, n)
+        let sub_own = deseq2.dispersion.gene_wise(sub, sub_factors, d, threads)
         let sub_last = deseq2.dispersion.shrink_with(sub, d, sub_own, trend.for_means(sub_own), last.prior_variance, threads)
-        let sub_fit = deseq2.wald.fit(sub, factors, d, sub_last.dispersion, threads)
+        let sub_fit = deseq2.wald.fit(sub, sub_factors, d, sub_last.dispersion, threads)
         if reduced is .Some(simple) {
-            let simpler = deseq2.wald.deviances(sub, factors, simple, sub_last.dispersion, threads)
+            let simpler = deseq2.wald.deviances(sub, sub_factors, simple, sub_last.dispersion, threads)
             for j in 0..flagged.len() { ratio[flagged[j]] = simpler[j] - sub_fit.deviance[j] }
         }
         for j in 0..flagged.len() {
@@ -155,7 +159,7 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
     }
     let adjusted = deseq2.adjust.adjust(base_mean, pvalue, alpha)
     Results {
-        base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, factors,
+        base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, sizes, factors,
         padj: adjusted.padj.clone(), refitted, local_trend: trend.local.is_some(), threshold: adjusted.threshold,
     }
 }

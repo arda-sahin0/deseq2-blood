@@ -20,7 +20,9 @@ deseq2(
 }
 \arguments{
 \item{counts}{Raw read counts: a matrix or data frame with genes as rows and samples as columns.
-Or a \code{DESeqDataSet}, which brings its own samples and design.}
+Or a \code{DESeqDataSet}, which brings its own samples and design. Or the list that \code{tximport} returns for
+Salmon or kallisto results: its estimated counts are rounded, and its average transcript lengths
+corrected for, as with \code{DESeqDataSetFromTximport}.}
 
 \item{samples}{A data frame with one row per sample. If its row names are the sample names, they are
 matched to the columns of \code{counts}; otherwise the rows must be in the same order.}

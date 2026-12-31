@@ -12,7 +12,9 @@
 #' and first levels. `contrast = c("drug", "treated", "control")` gives the effect in the first cell.
 #'
 #' @param counts Raw read counts: a matrix or data frame with genes as rows and samples as columns.
-#'   Or a `DESeqDataSet`, which brings its own samples and design.
+#'   Or a `DESeqDataSet`, which brings its own samples and design. Or the list that `tximport` returns for
+#'   Salmon or kallisto results: its estimated counts are rounded, and its average transcript lengths
+#'   corrected for, as with `DESeqDataSetFromTximport`.
 #' @param samples A data frame with one row per sample. If its row names are the sample names, they are
 #'   matched to the columns of `counts`; otherwise the rows must be in the same order.
 #' @param design A formula naming the columns to account for, such as `~ batch + condition`.
@@ -59,6 +61,7 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
     if (!is.numeric(cutoff) || length(cutoff) != 1L) stop("alpha and lfcThreshold must each be one number")
   }
   given <- NULL
+  lengths <- NULL
   if (inherits(counts, "DESeqDataSet")) {
     if (!missing(samples) || !missing(design)) stop("a DESeqDataSet already has its samples and design")
     dataset <- unpack(counts)
@@ -66,10 +69,28 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
     samples <- dataset$samples
     design <- dataset$design
     given <- dataset$size_factors
+    lengths <- dataset$lengths
+  } else if (is.list(counts) && !is.data.frame(counts)) {
+    if (!all(c("counts", "length", "countsFromAbundance") %in% names(counts))) {
+      stop("counts must be a matrix, a data frame, a DESeqDataSet or the result of tximport")
+    }
+    if (counts$countsFromAbundance == "no") {
+      lengths <- counts$length
+    } else if (!counts$countsFromAbundance %in% c("scaledTPM", "lengthScaledTPM")) {
+      stop("counts made with countsFromAbundance = \"", counts$countsFromAbundance, "\" are not supported, nor are they by DESeq2")
+    }
+    counts <- round(counts$counts)
   }
   counts <- check_counts(counts)
+  if (!is.null(lengths)) {
+    lengths <- as.matrix(lengths)
+    if (!identical(dim(lengths), dim(counts)) || !is.numeric(lengths) || !all(is.finite(lengths) & lengths > 0)) {
+      stop("the average transcript lengths must be numbers above zero, one for each count")
+    }
+    storage.mode(lengths) <- "double"
+  }
   model <- describe(counts, samples, design, contrast, within, between, reduced)
-  out <- .Call(call_blood, counts, enc2utf8(model$texts), isTRUE(shrink),
+  out <- .Call(call_blood, counts, lengths, enc2utf8(model$texts), isTRUE(shrink),
                as.double(alpha), as.double(lfcThreshold), as.double(if (is.null(threads)) 0 else threads))
   if (out[[1]] == 2L) stop(out[[2]])
   if (out[[1]] != 1L) stop("the DESeq2 library failed: ", out[[2]])
@@ -103,12 +124,15 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
 unpack <- function(dds) {
   if (!requireNamespace("SummarizedExperiment", quietly = TRUE)) stop("reading a DESeqDataSet needs SummarizedExperiment")
   present <- SummarizedExperiment::assayNames(dds)
-  for (unsupported in intersect(c("normalizationFactors", "weights"), present)) {
+  # With average transcript lengths, DESeq2 itself makes the normalization factors, as the library does.
+  measured <- "avgTxLength" %in% present
+  for (unsupported in intersect(c(if (!measured) "normalizationFactors", "weights"), present)) {
     stop("the DESeqDataSet has ", unsupported, ", which are not supported")
   }
   samples <- as.data.frame(SummarizedExperiment::colData(dds))
   list(counts = SummarizedExperiment::assay(dds, "counts"), samples = samples,
-       design = dds@design, size_factors = samples$sizeFactor)
+       design = dds@design, size_factors = if (!measured) samples$sizeFactor,
+       lengths = if (measured) SummarizedExperiment::assay(dds, "avgTxLength"))
 }
 
 check_counts <- function(counts) {

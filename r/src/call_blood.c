@@ -9,20 +9,24 @@
 #define COLUMNS 9
 
 extern int32_t deseq2_run(
-    const uint64_t *counts, size_t counts_len, const uint8_t *samples, size_t samples_len,
+    const uint64_t *counts, size_t counts_len, const double *lengths, size_t lengths_len, const uint8_t *samples, size_t samples_len,
     const uint8_t *formula, size_t formula_len, const uint8_t *comparison, size_t comparison_len,
     int32_t shrink, double alpha, double minimum, uint64_t threads, double *table, size_t table_len,
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg(void);
 
-/* `counts` is a double matrix with genes as rows, already checked; `texts` holds the sample table,
+/* `counts` is a double matrix with genes as rows, already checked; `lengths` is another like it, or NULL; `texts` holds the sample table,
    design and comparison in UTF-8. Returns list(status, message, table, factors, info). */
-static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP minimum, SEXP threads) {
+static SEXP call_blood(SEXP counts, SEXP lengths, SEXP texts, SEXP shrink, SEXP alpha, SEXP minimum, SEXP threads) {
     size_t genes = (size_t) Rf_nrows(counts), n = (size_t) Rf_ncols(counts);
     const double *from = REAL(counts);
     uint64_t *values = (uint64_t *) R_alloc(genes * n, sizeof(uint64_t));
     for (size_t j = 0; j < n; j++)
         for (size_t i = 0; i < genes; i++) values[i * n + j] = (uint64_t) from[j * genes + i];
+    size_t known = Rf_isNull(lengths) ? 0 : genes * n;
+    double *across = (double *) R_alloc(known ? known : 1, sizeof(double));
+    for (size_t j = 0; known && j < n; j++)
+        for (size_t i = 0; i < genes; i++) across[i * n + j] = REAL(lengths)[j * genes + i];
     double *rows = (double *) R_alloc(genes * COLUMNS, sizeof(double));
     const uint8_t *text[3];
     size_t length[3];
@@ -41,7 +45,7 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP mi
     SET_VECTOR_ELT(result, 4, info);
 
     int32_t status = deseq2_run(
-        values, genes * n, text[0], length[0], text[1], length[1], text[2], length[2],
+        values, genes * n, across, known, text[0], length[0], text[1], length[1], text[2], length[2],
         Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), (uint64_t) Rf_asReal(threads),
         rows, genes * COLUMNS, REAL(factors), n, REAL(info), 4, message, 2000);
     const char *said = (const char *) message;
@@ -61,7 +65,7 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP mi
     return result;
 }
 
-static const R_CallMethodDef methods[] = {{"call_blood", (DL_FUNC) &call_blood, 6}, {NULL, NULL, 0}};
+static const R_CallMethodDef methods[] = {{"call_blood", (DL_FUNC) &call_blood, 7}, {NULL, NULL, 0}};
 
 void R_init_deseq2blood(DllInfo *dll) {
     R_registerRoutines(dll, NULL, methods, NULL, NULL);

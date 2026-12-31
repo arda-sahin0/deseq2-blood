@@ -1,0 +1,151 @@
+// Counts per gene from the transcript estimates of Salmon and kallisto, as tximport makes them for DESeq2
+// (`tximport(files, type, tx2gene)`, then `DESeqDataSetFromTximport`). Adapted from tximport (LGPL >= 2).
+namespace deseq2.transcripts
+
+/// One sample's file: `quant.sf` from Salmon or `abundance.tsv` from kallisto. One value per transcript.
+pub struct Estimates { names: Vec<str>, abundance: Vec<f64>, reads: Vec<f64>, length: Vec<f64> }
+
+pub struct Summary {
+    counts: deseq2.counts.Counts,
+    /// Transcripts left out because the gene table does not list them.
+    unlisted: u64,
+}
+
+fn column(header: Vec<str>, salmon: str, kallisto: str) -> u64 fails { deseq2.counts.BadTable } {
+    for i in 0..header.len() { if header[i] == salmon || header[i] == kallisto { return i } }
+    fail deseq2.counts.BadTable { line: 1, reason: "no column $salmon (as in Salmon's quant.sf) or $kallisto (as in kallisto's abundance.tsv)" }
+}
+
+fn value(cell: str, line: u64) -> f64 fails { deseq2.counts.BadTable } {
+    let v: f64 = std.num.parse_f64(cell) catch { _ => std.f64.NAN }
+    if !(v >= 0.0 && v < std.f64.INFINITY) { fail deseq2.counts.BadTable { line, reason: "'$cell' is not a number of zero or more" } }
+    v
+}
+
+pub fn parse(text: str) -> Estimates fails { deseq2.counts.BadTable } {
+    let lines = text.lines()
+    if lines.is_empty() { fail deseq2.counts.BadTable { line: 1, reason: "the file is empty" } }
+    let header: Vec<str> = lines[0].split("\t")
+    let name: u64 = column(header, "Name", "target_id")?
+    let abundance: u64 = column(header, "TPM", "tpm")?
+    let reads: u64 = column(header, "NumReads", "est_counts")?
+    let length: u64 = column(header, "EffectiveLength", "eff_length")?
+    let out: Estimates = Estimates { names: Vec.new<str>(), abundance: Vec.new<f64>(), reads: Vec.new<f64>(), length: Vec.new<f64>() }
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { continue }
+        let cells = lines[i].split("\t")
+        if cells.len() != header.len() { fail deseq2.counts.BadTable { line: i + 1, reason: "wrong number of columns" } }
+        out.names.push(cells[name].clone())
+        out.abundance.push(value(cells[abundance], i + 1)?)
+        out.reads.push(value(cells[reads], i + 1)?)
+        out.length.push(value(cells[length], i + 1)?)
+    }
+    if out.names.is_empty() { fail deseq2.counts.BadTable { line: 1, reason: "no transcripts" } }
+    out
+}
+
+/// Rounds halves to the even neighbour, as R's `round` does.
+fn nearest(x: f64) -> u64 {
+    let low: f64 = std.f64.floor(x)
+    let whole: u64 = low.to_u64()
+    if x - low > 0.5 || (x - low == 0.5 && whole % 2 == 1) { whole + 1 } else { whole }
+}
+
+/// Sums the transcripts of each gene. `table` has a line per transcript: its name, a tab, and its gene; a
+/// header line does no harm. `shorten` drops the first `.` or `|` in the files' transcript names and all that
+/// follows it; empty keeps the names whole. Genes come out sorted by name, with their average transcript length
+/// in each sample, weighted by abundance.
+pub fn summarise(files: Vec<Estimates>, samples: Vec<str>, table: str, shorten: str) -> Summary fails { deseq2.counts.BadTable } requires files.len() > 0 && files.len() == samples.len() {
+    let n: u64 = files.len()
+    for s in 1..n {
+        if files[s].names != files[0].names {
+            fail deseq2.counts.BadTable { line: 1, reason: "sample ${samples[s]} has other transcripts than ${samples[0]}: use the same index for all samples" }
+        }
+    }
+    let gene_of: std.Map<str, str> = Map.new<str, str>()
+    let line_no: u64 = 0
+    let lines = table.lines()
+    for line in lines {
+        line_no = line_no + 1
+        if line.trim().is_empty() { continue }
+        let cells = line.split("\t")
+        if cells.len() < 2 || cells[1].trim().is_empty() {
+            fail deseq2.counts.BadTable { line: line_no, reason: "the gene table needs a transcript, a tab and its gene on each line" }
+        }
+        // Like tximport, keep the first gene of a transcript that is listed twice.
+        if !gene_of.contains(cells[0].trim()) { gene_of.insert(cells[0].trim(), cells[1].trim()) }
+    }
+
+    let own: Vec<Option<str>> = Vec.with_capacity<Option<str>>(files[0].names.len())
+    let names: Vec<str> = Vec.new<str>()
+    let seen: std.Map<str, u64> = Map.new<str, u64>()
+    let unlisted: u64 = 0
+    for name in files[0].names {
+        let short: str = if shorten.is_empty() { name.clone() } else { name.split(shorten)[0].clone() }
+        if gene_of.get_view(short) is .Some(gene) {
+            own.push(.Some(gene.to_owned()))
+            if !seen.contains(gene) {
+                seen.insert(gene.to_owned(), 0)
+                names.push(gene.to_owned())
+            }
+        } else {
+            own.push(.None)
+            unlisted = unlisted + 1
+        }
+    }
+    if names.is_empty() {
+        fail deseq2.counts.BadTable { line: 1, reason: "the gene table lists none of the transcripts, such as '${files[0].names[0]}'; it lists '${lines[lines.len() - 1].split("\t")[0]}'. If only the ending differs, use --ignore-version or --ignore-after-bar" }
+    }
+    names.sort()
+    for g in 0..names.len() { seen.insert(names[g].clone(), g) }
+
+    let genes: u64 = names.len()
+    // The reads are summed with their rounding errors kept apart, close to R's extended precision. Without
+    // that, a sum that is exactly 45.5 could come out beside the half and round to another count than in R.
+    let reads: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
+    let lost: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
+    let abundance: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
+    let weighted: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
+    // The plain average length, for genes without any abundance.
+    let plain: Vec<f64> = Vec.filled<f64>(genes, 0.0)
+    let members: Vec<f64> = Vec.filled<f64>(genes, 0.0)
+    for t in 0..own.len() {
+        let .Some(gene) = own[t] else { continue }
+        let g: u64 = seen.get(gene) catch { _ => continue }
+        let mean: f64 = 0.0
+        for s in 0..n {
+            let at: u64 = g * n + s
+            let more: f64 = files[s].reads[t]
+            let sum: f64 = reads[at] + more
+            let added: f64 = sum - reads[at]
+            lost[at] = lost[at] + ((reads[at] - (sum - added)) + (more - added))
+            reads[at] = sum
+            abundance[at] = abundance[at] + files[s].abundance[t]
+            weighted[at] = weighted[at] + files[s].abundance[t] * files[s].length[t]
+            mean = mean + files[s].length[t]
+        }
+        plain[g] = plain[g] + mean / n.to_f64()
+        members[g] = members[g] + 1.0
+    }
+    let values: Vec<u64> = Vec.with_capacity<u64>(genes * n)
+    for at in 0..genes * n { values.push(nearest(reads[at] + lost[at])) }
+    let lengths: Vec<f64> = Vec.with_capacity<f64>(genes * n)
+    for g in 0..genes {
+        // A sample without any abundance gets the geometric mean of the others.
+        let sum: f64 = 0.0
+        let known: f64 = 0.0
+        for s in 0..n {
+            if abundance[g * n + s] > 0.0 {
+                sum = sum + std.f64.ln(weighted[g * n + s] / abundance[g * n + s])
+                known = known + 1.0
+            }
+        }
+        let instead: f64 = if known > 0.0 { std.f64.exp(sum / known) } else { plain[g] / members[g] }
+        for s in 0..n {
+            let length: f64 = if abundance[g * n + s] > 0.0 { weighted[g * n + s] / abundance[g * n + s] } else { instead }
+            if !(length > 0.0) { fail deseq2.counts.BadTable { line: 1, reason: "gene ${names[g]} has an average transcript length of zero in sample ${samples[s]}" } }
+            lengths.push(length)
+        }
+    }
+    Summary { counts: deseq2.counts.Counts { genes: names, samples: samples.clone(), values, lengths }, unlisted }
+}

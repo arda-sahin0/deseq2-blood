@@ -221,3 +221,43 @@ test_that("bad input is explained", {
   bad$pair <- as.integer(bad$pair)
   expect_message(try_it(samples = bad), "whole numbers and is treated as a measurement")
 })
+
+load_quants <- function() {
+  folder <- file.path(data, "..", "transcripts")
+  skip_if_not(dir.exists(folder), "the project's testdata folder is not here")
+  read <- function(name) read.delim(file.path(folder, name), row.names = 1)
+  samples <- read("samples.tsv")
+  samples$condition <- factor(samples$condition)
+  # Shaped like the result of tximport, from the same method.
+  list(txi = list(abundance = NULL, counts = as.matrix(read("r_counts.tsv")), length = as.matrix(read("r_lengths.tsv")),
+                  countsFromAbundance = "no"),
+       samples = samples, want = read("r_results.tsv"))
+}
+
+test_that("the result of tximport is corrected for transcript lengths", {
+  s <- load_quants()
+  got <- deseq2(s$txi, s$samples, ~ condition, shrink = TRUE)
+  expect_same(got, s$want)
+  expect_lte(sum(abs(got$shrunkLFC - s$want$shrunkLFC) > 0.02, na.rm = TRUE), 3)
+  # Counts that were already scaled need no correction.
+  scaled <- s$txi
+  scaled$countsFromAbundance <- "lengthScaledTPM"
+  expect_equal(deseq2(scaled, s$samples, ~ condition), deseq2(round(s$txi$counts), s$samples, ~ condition))
+})
+
+test_that("a DESeqDataSet made from tximport is corrected too", {
+  skip_if_not_installed("DESeq2")
+  s <- load_quants()
+  dds <- suppressMessages(DESeq2::DESeqDataSetFromTximport(s$txi, s$samples, ~ condition))
+  expect_same(deseq2(dds), s$want)
+  expect_same(deseq2(suppressMessages(DESeq2::DESeq(dds, quiet = TRUE))), s$want)
+})
+
+test_that("unusable tximport results are explained", {
+  s <- load_quants()
+  change <- function(...) utils::modifyList(s$txi, list(...))
+  expect_error(deseq2(change(length = s$txi$length * 0), s$samples, ~ condition), "above zero")
+  expect_error(deseq2(change(length = s$txi$length[-1, ]), s$samples, ~ condition), "one for each count")
+  expect_error(deseq2(change(countsFromAbundance = "dtuScaledTPM"), s$samples, ~ condition), "not supported")
+  expect_error(deseq2(list(1, 2), s$samples, ~ condition), "result of tximport")
+})

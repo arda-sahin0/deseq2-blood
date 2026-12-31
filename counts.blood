@@ -5,6 +5,8 @@ pub struct Counts {
     genes: Vec<str>,
     samples: Vec<str>,
     values: Vec<u64>,
+    /// Average transcript length of each gene in each sample, laid out like `values`; empty if unknown.
+    lengths: Vec<f64>,
 }
 
 /// The table is not a valid count matrix. `line` starts at 1.
@@ -42,5 +44,5 @@ pub fn parse_tsv(text: str) -> Counts fails { BadTable } {
         }
     }
     if genes.is_empty() { fail BadTable { line: line_no, reason: "no genes" } }
-    Counts { genes, samples, values }
+    Counts { genes, samples, values, lengths: Vec.new<f64>() }
 }

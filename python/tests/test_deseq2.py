@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from deseq2_blood import deseq2
+from deseq2_blood import deseq2, read_transcripts
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "testdata/designs"
 MIXED = "batch + number(age) + condition"
@@ -221,3 +221,77 @@ def test_bad_reduced_designs_are_explained(reduced, options, problem):
     groups = list(dict.fromkeys(samples["condition"]))
     with pytest.raises(ValueError, match=problem):
         deseq2(counts, samples, "condition", (groups[-1], groups[0]), reduced=reduced, **options)
+
+
+QUANTS = DATA.parent / "transcripts"
+
+
+@pytest.fixture
+def quants():
+    samples = pd.read_csv(QUANTS / "samples.tsv", sep="\t", index_col=0)
+    return {name: QUANTS / name for name in samples.index}, samples
+
+
+def saved_quants(name):
+    return pd.read_csv(QUANTS / f"r_{name}.tsv", sep="\t", index_col="gene")
+
+
+def test_salmon_results_match_r(quants):
+    files, samples = quants
+    counts, lengths = read_transcripts(files, QUANTS / "transcripts.tsv", ignore_version=True)
+    assert counts.attrs["unlisted"] == 8
+    pd.testing.assert_frame_equal(counts, np.rint(saved_quants("counts")).astype("int64"), check_names=False)
+    pd.testing.assert_frame_equal(lengths, saved_quants("lengths"), rtol=1e-12, check_names=False)
+    got = deseq2(counts, samples, "condition", ("trt", "ctl"), lengths=lengths, shrink=True)
+    want = saved_quants("results")
+    for column in ("baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"):
+        np.testing.assert_allclose(got[column], want[column], rtol=1e-5, atol=1e-6)
+    assert ((got["shrunkLFC"] - want["shrunkLFC"]).abs() > 0.02).sum() <= 3
+    plain = deseq2(counts, samples, "condition", ("trt", "ctl"))
+    assert not np.allclose(plain["log2FoldChange"], got["log2FoldChange"], atol=0.1, equal_nan=True)
+
+
+def test_kallisto_and_compressed_files_and_tables(quants, tmp_path):
+    files, _ = quants
+    names = dict(Name="target_id", Length="length", EffectiveLength="eff_length", NumReads="est_counts", TPM="tpm")
+    for k, (sample, folder) in enumerate(files.items()):
+        (tmp_path / sample).mkdir()
+        table = pd.read_csv(folder / "quant.sf", sep="\t", dtype=str).rename(columns=names)
+        table["target_id"] = table["target_id"].str.replace(".", "|", regex=False)
+        table.to_csv(tmp_path / sample / ("abundance.tsv.gz" if k % 2 else "abundance.tsv"), sep="\t", index=False)
+    genes = pd.read_csv(QUANTS / "transcripts.tsv", sep="\t")
+    want = read_transcripts(files, genes, ignore_version=True)
+    got = read_transcripts({s: tmp_path / s for s in files}, genes.assign(more=1), ignore_after_bar=True)
+    for a, b in zip(got, want):
+        pd.testing.assert_frame_equal(a, b)
+
+
+def test_sums_that_end_on_a_half_round_to_even(tmp_path):
+    for sample, reads in dict(x=[14.2, 20.4, 28.9], y=[13.1, 32.2, 5.2], z=[0.5, 0, 0]).items():
+        pd.DataFrame(dict(Name=list("abc"), EffectiveLength=10, TPM=1, NumReads=reads)).to_csv(tmp_path / sample, sep="\t", index=False)
+    counts, _ = read_transcripts({s: tmp_path / s for s in "xyz"}, pd.DataFrame(dict(t=list("abc"), g="G")))
+    assert counts.loc["G"].tolist() == [64, 50, 0]
+
+
+def test_bad_transcript_input_is_explained(quants, tmp_path):
+    files, samples = quants
+    genes = QUANTS / "transcripts.tsv"
+    with pytest.raises(ValueError, match="ignore_version"):
+        read_transcripts(files, genes)
+    with pytest.raises(ValueError, match="not both"):
+        read_transcripts(files, genes, ignore_version=True, ignore_after_bar=True)
+    with pytest.raises(FileNotFoundError, match="no quant.sf"):
+        read_transcripts({"a": tmp_path}, genes)
+    with pytest.raises(ValueError, match="does not look like"):
+        read_transcripts({"a": genes}, genes)
+    table = pd.read_csv(files["ctl1"] / "quant.sf", sep="\t")
+    table.iloc[1:].to_csv(tmp_path / "quant.sf", sep="\t", index=False)
+    with pytest.raises(ValueError, match="other transcripts"):
+        read_transcripts({**files, "odd": tmp_path}, genes, ignore_version=True)
+    table.assign(TPM=-1.0).to_csv(tmp_path / "quant.sf", sep="\t", index=False)
+    with pytest.raises(ValueError, match="zero or more"):
+        read_transcripts({"odd": tmp_path}, genes, ignore_version=True)
+    counts, lengths = read_transcripts(files, genes, ignore_version=True)
+    for wrong, problem in ((lengths.iloc[::-1], "same order"), (lengths * 0, "above zero"), (lengths * np.nan, "above zero")):
+        with pytest.raises(ValueError, match=problem):
+            deseq2(counts, samples, "condition", ("trt", "ctl"), lengths=wrong)
