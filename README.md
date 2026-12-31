@@ -112,9 +112,10 @@ fallback search stops early: in the three comparisons that were checked, a separ
 port's fold change for all 557 of them, with a higher likelihood than R's. Shrunken fold changes differ by more than
 0.05 from apeglm's in 6 to 15 genes, and in 88 for the interaction.
 
-Three simulated studies of 700 to 15,000 genes gave the same significant genes too. The sums per gene were compared
-with a separate R script that follows tximport's method, not with tximport itself; `bench/run_transcripts.R` and
-`tools/save_transcript_results.R` compare with it where it is installed.
+The counts were also compared with tximport 1.34.0 itself. On both studies all 1.7 million were the same, and the average
+transcript lengths agreed to 14 digits. `bench/run_transcripts.R` uses tximport where it is installed, and otherwise
+plain R that follows its method. Three simulated studies of 700 to 15,000 genes gave the same significant genes as
+DESeq2 too.
 
 ## Interactions
 
