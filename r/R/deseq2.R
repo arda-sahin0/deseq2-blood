@@ -5,7 +5,11 @@
 #'
 #' As in DESeq2, numeric columns in the design are measurements, whose fold change is per unit; all
 #' other columns are categories, and the first level of a factor is its reference. Center and scale
-#' large measurements. Interactions and design matrices are not supported.
+#' large measurements. Design matrices are not supported.
+#'
+#' With an interaction such as `~ cell * drug`, the effect of drug may differ between cells. As in DESeq2,
+#' the default is then the last interaction coefficient: how much the effect differs between the last
+#' and first levels. `contrast = c("drug", "treated", "control")` gives the effect in the first cell.
 #'
 #' @param counts Raw read counts: a matrix or data frame with genes as rows and samples as columns.
 #'   Or a `DESeqDataSet`, which brings its own samples and design.
@@ -22,6 +26,10 @@
 #' @param lfcThreshold Test for a change larger than this log2 fold change, instead of any change, as in
 #'   DESeq2's `results()` with `altHypothesis = "greaterAbs"`. For example, `log2(1.5)` asks for more
 #'   than 1.5 times, up or down.
+#' @param within With an interaction, where to measure the effect: `c(cell = "B")` compares the groups in
+#'   cell B. In DESeq2 this takes a list contrast that adds the interaction coefficient.
+#' @param between With an interaction, how much the effect differs: `c("cell", "B", "A")` gives the effect
+#'   in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
@@ -37,7 +45,8 @@
 #' head(res[order(res$pvalue), ])
 #' @useDynLib deseq2blood, .registration = TRUE
 #' @export
-deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0) {
+deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0,
+                   within = NULL, between = NULL) {
   for (cutoff in list(alpha, lfcThreshold)) {
     if (!is.numeric(cutoff) || length(cutoff) != 1L) stop("alpha and lfcThreshold must each be one number")
   }
@@ -51,8 +60,8 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
     given <- dataset$size_factors
   }
   counts <- check_counts(counts)
-  model <- describe(counts, samples, design, contrast)
-  out <- .Call(call_blood, counts[, model$order, drop = FALSE], enc2utf8(model$texts), isTRUE(shrink),
+  model <- describe(counts, samples, design, contrast, within, between)
+  out <- .Call(call_blood, counts, enc2utf8(model$texts), isTRUE(shrink),
                as.double(alpha), as.double(lfcThreshold))
   if (out[[1]] == 2L) stop(out[[2]])
   if (out[[1]] != 1L) stop("the DESeq2 library failed: ", out[[2]])
@@ -63,13 +72,13 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   if (!isTRUE(shrink)) table <- table[, 1:7, drop = FALSE]
   result <- as.data.frame(table)
   if (!is.null(rownames(counts))) rownames(result) <- rownames(counts)
-  factors <- numeric(ncol(counts))
-  factors[model$order] <- out[[4]]
+  factors <- out[[4]]
   names(factors) <- colnames(counts)
   if (!is.null(given) && !isTRUE(all.equal(unname(given), unname(factors), tolerance = 1e-6))) {
     warning("the size factors stored in the DESeqDataSet were not used; the standard ones were estimated instead")
   }
-  attr(result, "compared") <- if (is.null(model$compared)) out[[2]] else model$compared
+  if (model$explain) message("comparing ", out[[2]], "; choose other effects with contrast, within and between")
+  attr(result, "compared") <- out[[2]]
   attr(result, "sizeFactors") <- factors
   attr(result, "genesRefitted") <- as.integer(out[[5]][1])
   attr(result, "meanCountFilter") <- out[[5]][2]
@@ -111,9 +120,8 @@ check_counts <- function(counts) {
   counts
 }
 
-# Turns the samples and design into the texts that library.blood reads, and says in which order to pass
-# the samples: there, the first group seen is the reference and the last one is compared with it.
-describe <- function(counts, samples, design, contrast) {
+# Turns the samples, design and comparison into the texts that library.blood reads.
+describe <- function(counts, samples, design, contrast, within, between) {
   if (!is.data.frame(samples)) samples <- as.data.frame(samples)
   named <- !is.null(colnames(counts)) && .row_names_info(samples) > 0L
   if (named) {
@@ -132,29 +140,43 @@ describe <- function(counts, samples, design, contrast) {
   if (!inherits(design, "formula")) stop("design must be a formula, such as ~ batch + condition")
   if (length(design) != 2L) stop("the design formula must have nothing before the ~")
   parsed <- stats::terms(design)
-  variables <- attr(parsed, "term.labels")
-  if (!length(variables)) stop("the design has nothing to compare")
-  if (any(attr(parsed, "order") > 1L)) stop("interactions in the design are not supported")
+  if (!length(attr(parsed, "term.labels"))) stop("the design has nothing to compare")
   if (attr(parsed, "intercept") == 0L || !is.null(attr(parsed, "offset"))) {
     stop("designs without an intercept, or with an offset, are not supported")
   }
-  variables <- gsub("^`|`$", "", variables)
+  used <- attr(parsed, "factors") > 0L
+  variables <- gsub("^`|`$", "", rownames(used))
+  terms <- lapply(seq_len(ncol(used)), function(j) variables[used[, j]])
   absent <- setdiff(variables, names(samples))
   if (length(absent)) {
     stop("samples has no column called '", absent[1], "'; it has: ", toString(names(samples)))
   }
 
-  groups <- c("", "")
+  # The library compares the last variable of the last term.
+  lines <- character()
   if (!is.null(contrast)) {
+    if (is.list(contrast)) stop("contrast cannot be a list; use within and between to choose effects of an interaction")
     if (!is.character(contrast) || length(contrast) != 3L || anyNA(contrast)) {
       stop("contrast must have three names, such as c(\"condition\", \"treated\", \"control\")")
     }
     if (!contrast[1] %in% variables) stop("'", contrast[1], "' is not in the design")
-    # The same model with the compared variable written last.
-    variables <- c(setdiff(variables, contrast[1]), contrast[1])
-    groups <- contrast[2:3]
+    with <- which(vapply(terms, function(term) contrast[1] %in% term, NA))
+    alone <- with[lengths(terms[with]) == 1L]
+    last <- if (length(alone)) alone else with[length(with)]
+    terms <- c(terms[-last], list(c(setdiff(terms[[last]], contrast[1]), contrast[1])))
+    lines <- paste(c("groups", contrast[2:3]), collapse = "\t")
   }
-  last <- variables[length(variables)]
+  compared <- utils::tail(terms[[length(terms)]], 1L)
+  if (!is.null(within)) {
+    if (is.null(names(within)) || !all(lengths(within) == 1L)) stop("within must be named, such as c(cell = \"B\")")
+    lines <- c(lines, paste("within", names(within), vapply(within, as.character, ""), sep = "\t"))
+  }
+  if (!is.null(between)) {
+    for (item in if (is.list(between)) between else list(between)) {
+      if (length(item) != 3L || anyNA(item)) stop("between must have three names, such as c(\"cell\", \"B\", \"A\")")
+      lines <- c(lines, paste(c("between", as.character(item)), collapse = "\t"))
+    }
+  }
 
   columns <- list()
   for (v in variables) {
@@ -170,26 +192,25 @@ describe <- function(counts, samples, design, contrast) {
       columns[[v]] <- droplevels(as.factor(column))
     }
   }
-  order <- seq_len(nrow(samples))
-  compared <- NULL
-  if (is.factor(columns[[last]])) {
-    if (is.null(contrast)) {
-      order <- order(columns[[last]])
-      shown <- levels(columns[[last]])
-      compared <- paste(last, shown[length(shown)], "with", shown[1])
-    }
-  } else if (!is.null(contrast)) {
-    stop("leave out contrast: '", last, "' is a measurement, and its fold change is per unit")
+  is_number <- !vapply(columns, is.factor, NA)
+  if (!is.null(contrast) && is_number[[compared]]) {
+    stop("leave out contrast: '", compared, "' is a measurement, and its fold change is per unit")
   }
 
   text <- vapply(columns, as.character, character(nrow(samples)))
   dim(text) <- c(nrow(samples), length(columns))
-  everything <- c(variables, text, groups)
-  if (any(grepl("[\t\r\n]", everything))) stop("names and groups cannot contain tabs or line breaks")
-  if (any(grepl("[+~]|^number\\(", variables))) stop("column names in the design cannot contain + or ~")
-  lines <- c(paste(c("sample", variables), collapse = "\t"),
-             apply(cbind(seq_along(order), text[order, , drop = FALSE]), 1, paste, collapse = "\t"))
-  is_number <- !vapply(columns, is.factor, NA)
-  written <- paste(ifelse(is_number, paste0("number(", variables, ")"), variables), collapse = " + ")
-  list(texts = c(paste0(paste(lines, collapse = "\n"), "\n"), written, groups), order = order, compared = compared)
+  if (any(grepl("[\t\r\n]", c(variables, text, contrast, names(within), unlist(within), unlist(between))))) {
+    stop("names and groups cannot contain tabs or line breaks")
+  }
+  if (any(grepl("[+~]|^number\\(", variables)) || any(grepl("[:*]", unlist(terms[lengths(terms) > 1L])))) {
+    stop("column names in the design cannot contain + or ~, nor : or * in an interaction")
+  }
+  table <- c(paste(c("sample", variables), collapse = "\t"),
+             apply(cbind(seq_len(nrow(text)), text), 1, paste, collapse = "\t"))
+  for (v in variables[!is_number]) lines <- c(lines, paste(c("levels", v, levels(columns[[v]])), collapse = "\t"))
+  shown <- ifelse(is_number, paste0("number(", variables, ")"), variables)
+  names(shown) <- variables
+  written <- paste(vapply(terms, function(term) paste(shown[term], collapse = ":"), ""), collapse = " + ")
+  list(texts = c(paste0(paste(table, collapse = "\n"), "\n"), written, paste(lines, collapse = "\n")),
+       explain = is.null(contrast) && is.null(within) && is.null(between) && length(terms[[length(terms)]]) > 1L)
 }

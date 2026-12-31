@@ -12,7 +12,7 @@ __version__ = "0.1.0"
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 
 
-def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0):
+def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0, within=None, between=None):
     """Find genes whose expression differs between two groups of samples.
 
     Parameters
@@ -24,7 +24,8 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         `counts` by name, so their order does not matter.
     design : str
         Columns of `samples` to account for, such as "batch + condition". The last one is compared.
-        Columns are categories unless written as "number(age)", which is a measurement.
+        Columns are categories unless written as "number(age)", which is a measurement. Write
+        "cell*drug" if the effect of drug may depend on cell: short for "cell + drug + cell:drug".
     compare : (group, reference)
         The two groups of the last column to compare, such as ("treated", "control"). A positive
         fold change means higher in `group`. Leave it out only if the last column is a number(...).
@@ -36,6 +37,12 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     lfc_threshold : float
         Test for a change larger than this log2 fold change, instead of any change. For example,
         numpy.log2(1.5) asks for more than 1.5 times, up or down.
+    within : dict
+        With an interaction, where to measure the effect: within={"cell": "B"} compares the groups in
+        cell B.
+    between : (column, group, reference)
+        With an interaction, how much the effect differs: between=("cell", "B", "A") gives the effect in
+        cell B minus the effect in cell A. A list of these goes with interactions of three columns or more.
 
     Returns
     -------
@@ -45,9 +52,9 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         out are NaN. `.attrs` holds the size factors and other details of the run.
     """
     values = _check_counts(counts)
-    table, formula, groups = _describe(counts, samples, design, compare)
+    texts = _describe(counts, samples, design, compare, within, between)
     status, message, info, numbers, factors = _library.run(
-        bytearray(values.tobytes()), *values.shape, [table, formula, *groups], bool(shrink),
+        bytearray(values.tobytes()), *values.shape, texts, bool(shrink),
         float(alpha), float(lfc_threshold),
     )
     if status == _library.REFUSED:
@@ -89,8 +96,9 @@ def _check_counts(counts):
     return values.astype("<u8", order="C")
 
 
-def _describe(counts, samples, design, compare):
-    """The sample table as text in the order of the count columns, the design, and the two groups."""
+def _describe(counts, samples, design, compare, within, between):
+    """The sample table as text in the order of the count columns, the design, and the comparison (see
+    library.blood)."""
     if not isinstance(samples, pd.DataFrame):
         raise TypeError("samples must be a pandas DataFrame with the sample names as index")
     if not samples.index.is_unique:
@@ -106,41 +114,74 @@ def _describe(counts, samples, design, compare):
     samples = samples.loc[counts.columns]
 
     names = {str(name): name for name in samples.columns}
-    header, columns, terms = ["sample"], [[str(i) for i in range(len(samples))]], []
+    columns, numbers, terms = {}, {}, []
     for term in design.replace("~", "").split("+"):
         term = term.strip()
-        number = re.fullmatch(r"number\(\s*(.*?)\s*\)", term)
-        name = number.group(1) if number else term
-        if name not in names:
-            raise ValueError(f"samples has no column called {name!r}; it has: {', '.join(names)}")
-        column = samples[names[name]]
-        if column.isna().any():
-            raise ValueError(f"column {name!r} of samples has missing values")
-        if number:
-            try:
-                cells = [repr(float(v)) for v in column]
-            except (TypeError, ValueError):
-                raise ValueError(f"column {name!r} of samples holds values that are not numbers") from None
-        elif pd.api.types.is_float_dtype(column.dtype):
-            raise ValueError(f"column {name!r} holds decimal numbers: write number({name}) in the design to treat it "
-                             "as a measurement, or convert it to text to treat each value as a category")
-        else:
-            cells = [str(v) for v in column]
-        header.append(name)
-        columns.append(cells)
-        terms.append(f"number({name})" if number else name)
+        parts = [term] if term in names else re.split(r"([*:])", term)
+        for i in range(0, len(parts), 2):
+            number = re.fullmatch(r"number\(\s*(.*?)\s*\)", parts[i].strip())
+            name = number.group(1) if number else parts[i].strip()
+            columns[name] = _cells(samples, names, name, number)
+            if numbers.setdefault(name, bool(number)) != bool(number):
+                raise ValueError(f"{name!r} is in the design both as a number and as categories")
+            parts[i] = f"number({name})" if number else name
+        terms.append(parts)
 
-    if number:
+    last = name
+    partners = dict.fromkeys(n for n in columns if n != last and any(
+        {_bare(p) for p in parts[::2]} >= {n, last} for parts in terms))
+    lines = []
+    if numbers[last]:
         if compare is not None:
-            raise ValueError(f"leave out compare: {name!r} is a measurement, and its fold change is per unit")
-        groups = ("", "")
+            raise ValueError(f"leave out compare: {last!r} is a measurement, and its fold change is per unit")
     else:
         if compare is None or isinstance(compare, str) or len(compare) != 2:
-            raise ValueError(f"compare must name two groups of {name!r}, as (group, reference); it has: "
-                             + ", ".join(dict.fromkeys(cells)))
-        groups = tuple(str(g) for g in compare)
-    for text in [*header, *(cell for column in columns for cell in column), *groups]:
+            raise ValueError(f"compare must name two groups of {last!r}, as (group, reference); it has: "
+                             + ", ".join(dict.fromkeys(columns[last])))
+        lines.append(["groups", *map(str, compare)])
+    if within is not None and not isinstance(within, dict):
+        raise ValueError('within must be a dict, such as {"cell": "B"}')
+    settled = []
+    for name, value in (within or {}).items():
+        lines.append(["within", str(name), str(value)])
+        settled.append(str(name))
+    if between is not None:
+        for item in [between] if isinstance(between, tuple) or (between and isinstance(between[0], str)) else between:
+            if isinstance(item, str) or len(item) != 3:
+                raise ValueError('between must name a column and two of its groups, such as ("cell", "B", "A")')
+            lines.append(["between", *map(str, item)])
+            settled.append(str(item[0]))
+    for name in partners:
+        if name not in settled:
+            example = "1.5" if numbers[name] else repr(columns[name][0])
+            raise ValueError(f"the effect of {last!r} depends on {name!r}: say where to measure it, as in "
+                             f"within={{{name!r}: {example}}}, or use between to compare its effects")
+
+    header, rows = ["sample", *columns], zip(map(str, range(len(samples))), *columns.values())
+    table = [header, *map(list, rows)]
+    for text in (cell for line in table + lines for cell in line):
         if re.search(r"[\t\r\n]", text):
             raise ValueError(f"names and groups cannot contain tabs or line breaks: {text!r}")
-    lines = ["\t".join(header)] + ["\t".join(row) for row in zip(*columns)]
-    return "\n".join(lines) + "\n", " + ".join(terms), groups
+    join = lambda some: "".join("\t".join(line) + "\n" for line in some)
+    return [join(table), " + ".join("".join(parts) for parts in terms), join(lines)]
+
+
+def _bare(part):
+    return part[7:-1] if part.startswith("number(") else part
+
+
+def _cells(samples, names, name, number):
+    if name not in names:
+        raise ValueError(f"samples has no column called {name!r}; it has: {', '.join(names)}")
+    column = samples[names[name]]
+    if column.isna().any():
+        raise ValueError(f"column {name!r} of samples has missing values")
+    if number:
+        try:
+            return [repr(float(v)) for v in column]
+        except (TypeError, ValueError):
+            raise ValueError(f"column {name!r} of samples holds values that are not numbers") from None
+    if pd.api.types.is_float_dtype(column.dtype):
+        raise ValueError(f"column {name!r} holds decimal numbers: write number({name}) in the design to treat it "
+                         "as a measurement, or convert it to text to treat each value as a category")
+    return [str(v) for v in column]

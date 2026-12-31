@@ -12,13 +12,15 @@ fn text(b: [u8]) -> str fails { Refused } {
 }
 
 /// Runs the analysis. `counts` holds one row per gene; `samples` is a sample table as text, whose
-/// lines are in the order of the count columns. `group` and `reference` may both be empty.
+/// lines are in the order of the count columns. `comparison` is empty for the default, or has lines of
+/// cells separated by tabs: `groups GROUP REFERENCE`, `within FACTOR VALUE`, `between FACTOR GROUP REFERENCE`
+/// (the last two may repeat), and `levels FACTOR LEVEL...` to set the order of a factor's levels.
 /// `alpha` and `minimum` are the cutoffs of `results.run_with`; DESeq2's defaults are 0.1 and 0.
 /// Fills `table` gene by gene (NaN where R has NA), `factors` with the size factors and `info` with
 /// the number of refitted genes, the mean count filter, the prior scale, and 1 if the dispersion trend
 /// is a local regression instead of the usual curve. Returns what was compared.
 fn analyse(
-    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: bool, alpha: f64, minimum: f64,
+    counts: [u64], samples: [u8], formula: [u8], comparison: [u8], shrink: bool, alpha: f64, minimum: f64,
     mut table: [f64], mut factors: [f64], mut info: [f64],
 ) -> str fails { Refused } {
     let sample_text: str = text(samples)?
@@ -34,14 +36,38 @@ fn analyse(
     for v in counts { values.push(v) }
     let c = deseq2.counts.Counts { genes: Vec.filled<str>(genes, ""), samples: names, values }
     let columns_used: str = text(formula)?
-    let d = deseq2.design.parse_tsv(sample_text, c.samples, columns_used) catch {
+    let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
+        group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
+    }
+    let orders: Vec<Vec<str>> = Vec.new<Vec<str>>()
+    let own_choice: bool = false
+    let instructions: str = text(comparison)?
+    for line in instructions.lines() {
+        let cells = line.split("\t")
+        if cells[0] == "levels" && cells.len() > 2 {
+            let order: Vec<str> = Vec.new<str>()
+            for k in 1..cells.len() { order.push(cells[k].clone()) }
+            orders.push(move order)
+            continue
+        }
+        own_choice = true
+        if cells[0] == "groups" && cells.len() == 3 {
+            wanted.group = cells[1].clone()
+            wanted.reference = cells[2].clone()
+        } else if cells[0] == "within" && cells.len() == 3 {
+            wanted.within.push(deseq2.design.Within { variable: cells[1].clone(), value: cells[2].clone() })
+        } else if cells[0] == "between" && cells.len() == 4 {
+            wanted.between.push(deseq2.design.Between { variable: cells[1].clone(), group: cells[2].clone(), reference: cells[3].clone() })
+        } else {
+            fail Refused { reason: "the comparison cannot be read" }
+        }
+    }
+    let d = deseq2.design.parse_with_levels(sample_text, c.samples, columns_used, orders) catch {
         deseq2.counts.BadTable { line, reason } => fail Refused { reason: "sample table, line $line: $reason" },
         deseq2.design.BadDesign { reason } => fail Refused { reason },
     }
-    if group.len() > 0 || reference.len() > 0 {
-        let first: str = text(group)?
-        let second: str = text(reference)?
-        deseq2.design.choose(mut d, first, second) catch {
+    if own_choice {
+        deseq2.design.compare(mut d, wanted) catch {
             deseq2.design.BadDesign { reason } => fail Refused { reason }
         }
     }
@@ -72,11 +98,11 @@ fn analyse(
 /// the reason, as UTF-8 padded with zeros. Returns 0 if the library itself failed.
 @export("deseq2_run")
 pub fn run(
-    counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: i32, alpha: f64, minimum: f64,
+    counts: [u64], samples: [u8], formula: [u8], comparison: [u8], shrink: i32, alpha: f64, minimum: f64,
     mut table: [f64], mut factors: [f64], mut info: [f64], mut message: [u8],
 ) -> i32 {
     let status: i32 = 1
-    let said: str = analyse(counts, samples, formula, group, reference, shrink != 0, alpha, minimum, mut table, mut factors, mut info) catch {
+    let said: str = analyse(counts, samples, formula, comparison, shrink != 0, alpha, minimum, mut table, mut factors, mut info) catch {
         Refused { reason } => {
             status = 2
             reason

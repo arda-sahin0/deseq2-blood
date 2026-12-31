@@ -10,13 +10,13 @@
 
 extern int32_t deseq2_run(
     const uint64_t *counts, size_t counts_len, const uint8_t *samples, size_t samples_len,
-    const uint8_t *formula, size_t formula_len, const uint8_t *group, size_t group_len,
-    const uint8_t *reference, size_t reference_len, int32_t shrink, double alpha, double minimum, double *table, size_t table_len,
+    const uint8_t *formula, size_t formula_len, const uint8_t *comparison, size_t comparison_len,
+    int32_t shrink, double alpha, double minimum, double *table, size_t table_len,
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg(void);
 
 /* `counts` is a double matrix with genes as rows, already checked; `texts` holds the sample table,
-   design, group and reference in UTF-8. Returns list(status, message, table, factors, info). */
+   design and comparison in UTF-8. Returns list(status, message, table, factors, info). */
 static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP minimum) {
     size_t genes = (size_t) Rf_nrows(counts), n = (size_t) Rf_ncols(counts);
     const double *from = REAL(counts);
@@ -24,9 +24,9 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP mi
     for (size_t j = 0; j < n; j++)
         for (size_t i = 0; i < genes; i++) values[i * n + j] = (uint64_t) from[j * genes + i];
     double *rows = (double *) R_alloc(genes * COLUMNS, sizeof(double));
-    const uint8_t *text[4];
-    size_t length[4];
-    for (int k = 0; k < 4; k++) {
+    const uint8_t *text[3];
+    size_t length[3];
+    for (int k = 0; k < 3; k++) {
         text[k] = (const uint8_t *) CHAR(STRING_ELT(texts, k));
         length[k] = strlen(CHAR(STRING_ELT(texts, k)));
     }
@@ -41,7 +41,7 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP mi
     SET_VECTOR_ELT(result, 4, info);
 
     int32_t status = deseq2_run(
-        values, genes * n, text[0], length[0], text[1], length[1], text[2], length[2], text[3], length[3],
+        values, genes * n, text[0], length[0], text[1], length[1], text[2], length[2],
         Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), rows, genes * COLUMNS, REAL(factors), n, REAL(info), 4, message, 2000);
     const char *said = (const char *) message;
     if (status == 0) {

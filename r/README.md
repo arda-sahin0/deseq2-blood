@@ -23,9 +23,23 @@ in DESeq2's `results()`. See `?deseq2` for the rest.
 
 As in DESeq2, numeric columns are measurements, so make batch numbers a `factor()`; the first level of a
 factor is its reference; and without a contrast, the last level of the last variable is compared with its
-first. Samples are matched by name when `samples` has row names. Interactions, design matrices, weights
+first. Samples are matched by name when `samples` has row names. Design matrices, weights
 and normalization factors are not supported and stop with an error; the project's main README lists the
 other limits.
+
+## Interactions
+
+With `~ cell * drug`, the effect of a drug may differ between cell lines:
+
+```r
+drug <- c("drug", "treated", "control")
+deseq2(counts, samples, ~ cell * drug, drug, within = c(cell = "B"))          # the effect in B
+deseq2(counts, samples, ~ cell * drug, drug, between = c("cell", "B", "A"))   # how much larger it is in B than in A
+deseq2(counts, samples, ~ cell * drug, drug)                                  # the effect in the first cell line
+deseq2(counts, samples, ~ cell * drug)                                        # the last coefficient, as in DESeq2
+```
+
+`within` and `between` replace DESeq2's list contrasts and `name`, so you need no coefficient names.
 
 ## Small differences from DESeq2
 

@@ -46,24 +46,31 @@ fn balance(excess: [f64], noise: [f64], a: f64) -> f64 {
 /// The model matrix with the comparison as one coefficient, and that coefficient's column.
 pub struct Model { n: u64, p: u64, x: Vec<f64>, target: u64 }
 
-fn model(d: deseq2.design.Design) -> Model {
+/// If the comparison is a coefficient already, this keeps the design as it is, like `coef` in R. Otherwise it
+/// measures effects from the reference of the comparison, as `relevel` in R would, or where that is not possible,
+/// swaps the last coefficient that the comparison uses for the comparison itself. The fitted values can be
+/// the same each time; only what the wide prior on the other coefficients refers to differs.
+pub fn model(d: deseq2.design.Design) -> Model {
     let p: u64 = d.p
+    let used: u64 = 0
+    let only: u64 = 0
+    for j in 0..p {
+        if d.contrast[j] != 0.0 {
+            used = used + 1
+            only = j
+        }
+    }
+    if used == 1 && d.contrast[only] == 1.0 { return Model { n: d.n, p, x: d.x.clone(), target: only } }
+    if d.from_base() is .Some(m) {
+        let (x, target): (Vec<f64>, u64) = m
+        return Model { n: d.n, p, x, target }
+    }
+    let target: u64 = 0
+    for j in 0..p { if d.contrast[j] != 0.0 { target = j } }
     let x: Vec<f64> = d.x.clone()
-    let target: u64 = p - 1
-    if !d.chosen.is_empty() {
-        let before: u64 = p - d.levels.len()
-        let group: u64 = 0
-        let reference: u64 = 0
-        for k in 1..d.levels.len() {
-            if d.contrast[before + k] > 0.0 { group = k }
-            if d.contrast[before + k] < 0.0 { reference = k }
-        }
-        target = before + group
-        if reference > 0 {
-            // Make the chosen reference the baseline: its column now marks the first group instead.
-            for i in 0..d.n { x[i * p + before + reference] = if d.level_of[i] == 0 { 1.0 } else { 0.0 } }
-            if group == 0 { target = before + reference }
-        }
+    for i in 0..d.n {
+        let own: f64 = d.x[i * p + target] / d.contrast[target]
+        for j in 0..p { x[i * p + j] = if j == target { own } else { x[i * p + j] - own * d.contrast[j] } }
     }
     Model { n: d.n, p, x, target }
 }

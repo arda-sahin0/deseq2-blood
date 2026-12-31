@@ -6,8 +6,27 @@ const RIDGE: f64 = 1e-6 / (0.6931471805599453 * 0.6931471805599453)
 /// The samples or factors cannot support the analysis.
 pub struct BadDesign { reason: str }
 
+/// A column of the sample table that the design uses: categories, or numbers.
+pub struct Variable { name: str, numeric: bool, levels: Vec<str>, level_of: Vec<u64>, values: Vec<f64> }
+
+/// One variable, or several multiplied together (an interaction). As in R, a category gets a column for
+/// each level except its first, or for every level (`full`) where the design lacks the rest of the term.
+pub struct Term { parts: Vec<u64>, full: Vec<bool> }
+
+/// A level or number for each variable.
+pub struct Setting { level: Vec<u64>, value: Vec<f64> }
+
+/// A place where the effect is wanted: `variable` is at `value`.
+pub struct Within { variable: str, value: str }
+
+/// The effect at `group` minus the effect at `reference`, both values of `variable`.
+pub struct Between { variable: str, group: str, reference: str }
+
+/// What to compare: two groups of the last factor in the design (its last with its first if empty).
+pub struct Comparison { group: str, reference: str, within: Vec<Within>, between: Vec<Between> }
+
 /// The model matrix `x` (samples by coefficients, row by row) with an intercept first and R's
-/// treatment coding: one column per level of a factor except its first, or one per number.
+/// treatment coding; see `Term`.
 /// Fits use the orthonormal basis `q`, where `x = q r`, so awkward scales do no harm.
 pub struct Design {
     n: u64,
@@ -24,23 +43,33 @@ pub struct Design {
     cells: u64,
     /// One factor with exactly two levels.
     two_groups: bool,
-    /// The last factor: its name, its levels (none for a number) and each sample's level.
-    factor: str,
-    levels: Vec<str>,
-    level_of: Vec<u64>,
-    /// The reported fold change is this combination of the coefficients; see `choose`.
+    variables: Vec<Variable>,
+    terms: Vec<Term>,
+    /// The reported fold change is this combination of the coefficients; see `compare`.
     contrast: Vec<f64>,
-    /// Samples in the two chosen groups; empty unless `choose` was called.
+    /// The settings whose fitted values make up the comparison, and their signs.
+    points: Vec<Setting>,
+    signs: Vec<f64>,
+    /// The setting that the comparison starts from: the references, at the places asked for.
+    base: Setting,
+    /// Genes without reads in all of these samples count as unchanged; empty if there is no such rule.
     chosen: Vec<bool>,
     /// What the fold change means.
     compared: str,
 }
 
 /// Builds the design from a tab-separated table: a header line, then one line per sample, named in
-/// the first column and in the same order as `samples`. `formula` lists columns, as in
-/// `batch + condition`; the last one is compared. Columns hold categories unless written as
-/// `number(age)`. An empty formula means the second column.
+/// the first column and in the same order as `samples`. `formula` lists terms, as in
+/// `batch + cell + drug + cell:drug`, where `cell*drug` is short for the last three. The last term is
+/// compared. Columns hold categories unless written as `number(age)`. An empty formula means the second
+/// column.
 pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { deseq2.counts.BadTable, BadDesign } {
+    parse_with_levels(text, samples, formula, Vec.new<Vec<str>>())?
+}
+
+/// Like `parse_tsv`, with the levels of some columns in a given order: each entry of `orders` holds a
+/// column's name and then its levels. Otherwise levels are in the order in which they appear.
+pub fn parse_with_levels(text: str, samples: Vec<str>, formula: str, orders: Vec<Vec<str>>) -> Design fails { deseq2.counts.BadTable, BadDesign } {
     let rows: Vec<Vec<str>> = Vec.new<Vec<str>>()
     let header: Vec<str> = Vec.new<str>()
     let line_no: u64 = 0
@@ -64,89 +93,406 @@ pub fn parse_tsv(text: str, samples: Vec<str>, formula: str) -> Design fails { d
         fail deseq2.counts.BadTable { line: line_no, reason: "a sample in the count table is missing" }
     }
 
-    let terms: Vec<str> = if formula.trim().is_empty() { [header[1].clone()] } else { formula.replace("~", "").split("+") }
     let n: u64 = rows.len()
-    let columns: Vec<Vec<f64>> = [Vec.filled<f64>(n, 1.0)]
-    let seen: Vec<str> = Vec.new<str>()
-    let compared: str = ""
-    let last_name: str = ""
-    let last_levels: Vec<str> = Vec.new<str>()
-    let level_of: Vec<u64> = Vec.new<u64>()
-    let two_groups: bool = false
-    for term in terms {
-        let name: str = term.trim()
-        let numeric: bool = name.starts_with("number(") && name.ends_with(")")
-        if numeric { name = name.replace("number(", "").replace(")", "").trim() }
-        let at: u64 = 0
-        for i in 1..header.len() { if header[i] == name { at = i } }
-        if at == 0 { fail BadDesign { reason: "the sample table has no factor column called '$name'" } }
-        if seen.contains(name) { fail BadDesign { reason: "'$name' is in the design twice" } }
-        for row in rows {
-            if row[at].is_empty() || row[at] == "NA" { fail BadDesign { reason: "'$name' has a missing value" } }
-        }
-        two_groups = false
-        last_name = name.clone()
-        last_levels = Vec.new<str>()
-        level_of = Vec.new<u64>()
-        if numeric {
-            let column: Vec<f64> = Vec.with_capacity<f64>(n)
-            for row in rows {
-                let v: f64 = std.num.parse_f64(row[at]) catch {
-                    _ => fail BadDesign { reason: "'$name' has a value that is not a number" }
-                }
-                if !std.f64.is_finite(v) { fail BadDesign { reason: "'$name' has a value that is not a number" } }
-                column.push(v)
+    let variables: Vec<Variable> = Vec.new<Variable>()
+    let terms: Vec<Term> = Vec.new<Term>()
+    let explicit: Vec<bool> = Vec.new<bool>()
+    let written: Vec<str> = if formula.trim().is_empty() { [header[1].clone()] } else { formula.replace("~", "").split("+") }
+    for piece in written {
+        let expanded = expand(piece.trim(), header)?
+        for names in expanded {
+            let parts: Vec<u64> = Vec.new<u64>()
+            for name in names {
+                let v: u64 = find_variable(mut variables, name, header, rows, orders)?
+                if parts.contains(v) { fail BadDesign { reason: "'${variables[v].name}' is in the same interaction twice" } }
+                parts.push(v)
             }
-            columns.push(move column)
-            compared = "each unit of $name"
-        } else {
-            let levels: Vec<str> = Vec.new<str>()
-            for row in rows { if !levels.contains(row[at]) { levels.push(row[at].clone()) } }
-            if levels.len() < 2 { fail BadDesign { reason: "'$name' is the same for every sample" } }
-            for k in 1..levels.len() {
-                let column: Vec<f64> = Vec.with_capacity<f64>(n)
-                for row in rows { column.push(if row[at] == levels[k] { 1.0 } else { 0.0 }) }
-                columns.push(move column)
+            let known: u64 = index_of(terms, parts)
+            if known == terms.len() {
+                terms.push(Term { parts, full: Vec.new<bool>() })
+                explicit.push(expanded.len() == 1)
+            } else if explicit[known] && expanded.len() == 1 {
+                fail BadDesign { reason: "'${piece.trim()}' is in the design twice" }
             }
-            compared = "$name ${levels[levels.len() - 1]} with ${levels[0]}"
-            two_groups = levels.len() == 2 && terms.len() == 1
-            for row in rows { for k in 0..levels.len() { if row[at] == levels[k] { level_of.push(k) } } }
-            last_levels = move levels
         }
-        seen.push(name.clone())
+    }
+    for t in 0..terms.len() {
+        let full: Vec<bool> = Vec.new<bool>()
+        for i in 0..terms[t].parts.len() {
+            let rest: Vec<u64> = Vec.new<u64>()
+            for j in 0..terms[t].parts.len() { if j != i { rest.push(terms[t].parts[j]) } }
+            full.push(!variables[terms[t].parts[i]].numeric && !rest.is_empty() && index_of(terms, rest) == terms.len())
+        }
+        terms[t].full = move full
+    }
+
+    let columns: Vec<Vec<f64>> = Vec.new<Vec<f64>>()
+    let first: Setting = baseline(variables)
+    for i in 0..n {
+        let row = model_row(variables, terms, setting_of(variables, i), first)
+        for j in 0..row.len() {
+            if i == 0 { columns.push(Vec.with_capacity<f64>(n)) }
+            columns[j].push(row[j])
+        }
+    }
+    let labels = column_labels(variables, terms)
+    for j in 0..columns.len() {
+        let any: bool = false
+        for v in columns[j] { if v != 0.0 { any = true } }
+        if !any { fail BadDesign { reason: "no sample has ${labels[j]}, so its effect cannot be measured" } }
     }
     let d = from_columns(columns)?
-    d.two_groups = two_groups
-    d.factor = move last_name
-    d.levels = move last_levels
-    d.level_of = move level_of
-    d.compared = move compared
+    d.two_groups = terms.len() == 1 && terms[0].parts.len() == 1 && variables[0].levels.len() == 2
+    d.variables = move variables
+    d.terms = move terms
+    compare_last_coefficient(mut d)?
     d
+}
+
+/// The terms that one piece of a formula stands for, as names of columns: `a:b` is one term, and
+/// `a*b` is `a`, `b` and `a:b`.
+fn expand(piece: str, header: Vec<str>) -> Vec<Vec<str>> fails { BadDesign } {
+    if header.contains(piece) { return [[piece.clone()]] }
+    let factors = piece.split("*")
+    if factors.len() > 6 { fail BadDesign { reason: "'$piece' has too many factors" } }
+    let out: Vec<Vec<str>> = Vec.new<Vec<str>>()
+    let subsets: u64 = 1
+    for f in factors { subsets = subsets * 2 }
+    for size in 1..=factors.len() {
+        for subset in 1..subsets {
+            let names: Vec<str> = Vec.new<str>()
+            let count: u64 = 0
+            let left: u64 = subset
+            for f in factors {
+                if left % 2 == 1 {
+                    count = count + 1
+                    for name in f.split(":") { names.push(name.trim()) }
+                }
+                left = left / 2
+            }
+            if count == size { out.push(move names) }
+        }
+    }
+    out
+}
+
+/// The position in `variables` of a column written as `name` or `number(name)`, reading it if it is new.
+fn find_variable(mut variables: Vec<Variable>, written: str, header: Vec<str>, rows: Vec<Vec<str>>, orders: Vec<Vec<str>>) -> u64 fails { BadDesign } {
+    let name: str = written.clone()
+    let numeric: bool = name.starts_with("number(") && name.ends_with(")")
+    if numeric { name = name.replace("number(", "").replace(")", "").trim() }
+    for i in 0..variables.len() {
+        if variables[i].name == name {
+            if variables[i].numeric != numeric { fail BadDesign { reason: "'$name' is in the design both as a number and as categories" } }
+            return i
+        }
+    }
+    let at: u64 = 0
+    for i in 1..header.len() { if header[i] == name { at = i } }
+    if at == 0 { fail BadDesign { reason: "the sample table has no factor column called '$name'" } }
+    for row in rows {
+        if row[at].is_empty() || row[at] == "NA" { fail BadDesign { reason: "'$name' has a missing value" } }
+    }
+    let values: Vec<f64> = Vec.new<f64>()
+    let levels: Vec<str> = Vec.new<str>()
+    let level_of: Vec<u64> = Vec.new<u64>()
+    if numeric {
+        for row in rows {
+            let v: f64 = std.num.parse_f64(row[at]) catch {
+                _ => fail BadDesign { reason: "'$name' has a value that is not a number" }
+            }
+            if !std.f64.is_finite(v) { fail BadDesign { reason: "'$name' has a value that is not a number" } }
+            values.push(v)
+        }
+    } else {
+        let present: Vec<str> = Vec.new<str>()
+        for row in rows { if !present.contains(row[at]) { present.push(row[at].clone()) } }
+        for order in orders {
+            if order[0] == name { for k in 1..order.len() { if present.contains(order[k]) && !levels.contains(order[k]) { levels.push(order[k].clone()) } } }
+        }
+        for level in present { if !levels.contains(level) { levels.push(level.clone()) } }
+        if levels.len() < 2 { fail BadDesign { reason: "'$name' is the same for every sample" } }
+        for row in rows { for k in 0..levels.len() { if row[at] == levels[k] { level_of.push(k) } } }
+    }
+    variables.push(Variable { name, numeric, levels, level_of, values })
+    variables.len() - 1
+}
+
+/// The position of the term with exactly these parts, in any order, or the number of terms.
+fn index_of(terms: Vec<Term>, parts: Vec<u64>) -> u64 {
+    for t in 0..terms.len() {
+        let equal: bool = terms[t].parts.len() == parts.len()
+        for v in parts { if !terms[t].parts.contains(v) { equal = false } }
+        if equal { return t }
+    }
+    terms.len()
+}
+
+/// Every category at its first level and every number at 0.
+fn baseline(variables: Vec<Variable>) -> Setting {
+    Setting { level: Vec.filled<u64>(variables.len(), 0), value: Vec.filled<f64>(variables.len(), 0.0) }
+}
+
+fn setting_of(variables: Vec<Variable>, sample: u64) -> Setting {
+    let at: Setting = baseline(variables)
+    for v in 0..variables.len() {
+        if variables[v].numeric { at.value[v] = variables[v].values[sample] } else { at.level[v] = variables[v].level_of[sample] }
+    }
+    at
+}
+
+/// The row of the model matrix for a sample at this setting, with effects measured from `base`.
+fn model_row(variables: Vec<Variable>, terms: Vec<Term>, at: Setting, base: Setting) -> Vec<f64> {
+    let out: Vec<f64> = [1.0]
+    for t in terms {
+        let block: Vec<f64> = [1.0]
+        for i in 0..t.parts.len() {
+            let v: u64 = t.parts[i]
+            let next: Vec<f64> = Vec.new<f64>()
+            if variables[v].numeric {
+                for b in block { next.push(b * (at.value[v] - base.value[v])) }
+            } else {
+                for k in 0..variables[v].levels.len() {
+                    if k != base.level[v] || t.full[i] { for b in block { next.push(if at.level[v] == k { b } else { 0.0 }) } }
+                }
+            }
+            block = move next
+        }
+        for b in block { out.push(b) }
+    }
+    out
+}
+
+/// What each column of the model matrix stands for.
+fn column_labels(variables: Vec<Variable>, terms: Vec<Term>) -> Vec<str> {
+    let out: Vec<str> = ["the intercept"]
+    for t in terms {
+        let block: Vec<str> = [""]
+        for i in 0..t.parts.len() {
+            let v: u64 = t.parts[i]
+            let next: Vec<str> = Vec.new<str>()
+            let count: u64 = if variables[v].numeric { 1 } else { variables[v].levels.len() }
+            for k in 0..count {
+                let own: str = if variables[v].numeric { "a ${variables[v].name} other than 0" } else { "${variables[v].name} ${variables[v].levels[k]}" }
+                if variables[v].numeric || k > 0 || t.full[i] { for b in block { next.push(if b.is_empty() { own.clone() } else { "$b with $own" }) } }
+            }
+            block = move next
+        }
+        for b in block { out.push(b.clone()) }
+    }
+    out
+}
+
+/// The model matrix with effects measured from `d.base`, row by row, as when one makes those levels the
+/// first ones in R, and the column that then holds the comparison. `.None` if that would change the model:
+/// if an interaction with a number lacks one of its factors on its own.
+pub fn Design.from_base(d: Design) -> Option<(Vec<f64>, u64)> {
+    let terms: Vec<Term> = d.terms.clone()
+    let t: u64 = 0
+    while t < terms.len() {
+        for i in 0..terms[t].parts.len() {
+            let rest: Vec<u64> = Vec.new<u64>()
+            for j in 0..terms[t].parts.len() { if j != i { rest.push(terms[t].parts[j]) } }
+            if rest.is_empty() || index_of(terms, rest) < terms.len() { continue }
+            if !terms[t].full[i] { return .None }
+            // Spell out what the extra columns of this term stand for.
+            let all: Vec<bool> = Vec.new<bool>()
+            for v in rest { all.push(!d.variables[v].numeric) }
+            terms.push(Term { parts: move rest, full: move all })
+        }
+        t = t + 1
+    }
+    for k in 0..terms.len() { for i in 0..terms[k].full.len() { terms[k].full[i] = false } }
+    let x: Vec<f64> = Vec.with_capacity<f64>(d.n * d.p)
+    for i in 0..d.n { for v in model_row(d.variables, terms, setting_of(d.variables, i), d.base) { x.push(v) } }
+    if x.len() != d.n * d.p { return .None }
+    let contrast: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
+    for i in 0..d.points.len() {
+        let row = model_row(d.variables, terms, d.points[i], d.base)
+        for j in 0..d.p { contrast[j] = contrast[j] + d.signs[i] * row[j] }
+    }
+    let target: u64 = 0
+    let used: u64 = 0
+    for j in 0..d.p {
+        if contrast[j] != 0.0 {
+            target = j
+            used = used + 1
+        }
+    }
+    if used == 1 && contrast[target] == 1.0 { .Some((x, target)) } else { .None }
 }
 
 /// Compares `group` with `reference`, two levels of the last factor, like DESeq2's `contrast`.
 pub fn choose(mut d: Design, group: str, reference: str) fails { BadDesign } {
-    if d.levels.is_empty() { fail BadDesign { reason: "'${d.factor}' is a number, so it has no groups to choose" } }
-    if group == reference { fail BadDesign { reason: "cannot compare '$group' with itself" } }
-    for name in [group.clone(), reference.clone()] {
-        if !d.levels.contains(name) {
-            let known: str = d.levels[0].clone()
-            for k in 1..d.levels.len() { known.push(", ${d.levels[k]}") }
-            fail BadDesign { reason: "'$name' is not a group of '${d.factor}', which has: $known" }
+    let c: Comparison = Comparison { group: group.clone(), reference: reference.clone(), within: Vec.new<Within>(), between: Vec.new<Between>() }
+    compare(mut d, c)?
+}
+
+/// The default, as in DESeq2: the last coefficient. For an interaction, that is how much the effect of
+/// one factor differs between the last and first levels of the others.
+fn compare_last_coefficient(mut d: Design) fails { BadDesign } {
+    let last: Term = d.terms[d.terms.len() - 1].clone()
+    let target: u64 = 0
+    for i in 0..last.parts.len() { if !last.full[i] { target = i } }
+    let c: Comparison = Comparison { group: "", reference: "", within: Vec.new<Within>(), between: Vec.new<Between>() }
+    for i in 0..last.parts.len() {
+        if i == target { continue }
+        let v: Variable = d.variables[last.parts[i]].clone()
+        if last.full[i] {
+            c.within.push(Within { variable: v.name.clone(), value: v.levels[v.levels.len() - 1].clone() })
+        } else if v.numeric {
+            c.between.push(Between { variable: v.name.clone(), group: "1", reference: "0" })
+        } else {
+            c.between.push(Between { variable: v.name.clone(), group: v.levels[v.levels.len() - 1].clone(), reference: v.levels[0].clone() })
         }
     }
+    compare_variable(mut d, last.parts[target], c)?
+    d.chosen = Vec.new<bool>()
+}
+
+/// Sets what the fold changes compare. Partners in an interaction that are not mentioned stay at their
+/// first level, or at 0.
+pub fn compare(mut d: Design, c: Comparison) fails { BadDesign } {
+    let last: Term = d.terms[d.terms.len() - 1].clone()
+    compare_variable(mut d, last.parts[last.parts.len() - 1], c)?
+}
+
+/// Puts a variable at the level or number written as `text`.
+fn put(mut at: Setting, variables: Vec<Variable>, v: u64, text: str) fails { BadDesign } {
+    let name: str = variables[v].name.clone()
+    if variables[v].numeric {
+        let x: f64 = std.num.parse_f64(text) catch { _ => fail BadDesign { reason: "'$name' is a number, but '$text' is not" } }
+        if !std.f64.is_finite(x) { fail BadDesign { reason: "'$name' is a number, but '$text' is not" } }
+        at.value[v] = x
+        return
+    }
+    let known: str = ""
+    for k in 0..variables[v].levels.len() {
+        if variables[v].levels[k] == text {
+            at.level[v] = k
+            return
+        }
+        known.push(if k == 0 { "${variables[v].levels[k]}" } else { ", ${variables[v].levels[k]}" })
+    }
+    fail BadDesign { reason: "'$text' is not a group of '$name', which has: $known" }
+}
+
+/// Whether some term of the design contains both variables.
+fn interact(d: Design, a: u64, b: u64) -> bool {
+    for t in d.terms { if t.parts.contains(a) && t.parts.contains(b) { return true } }
+    false
+}
+
+/// The variable called `name`, which must interact with `target` and not be `used` already.
+fn partner(d: Design, target: u64, name: str, mut used: Vec<bool>) -> u64 fails { BadDesign } {
+    for v in 0..d.variables.len() {
+        if d.variables[v].name == name {
+            if v == target { fail BadDesign { reason: "'$name' is the factor being compared; name another one" } }
+            if !interact(d, target, v) {
+                fail BadDesign { reason: "the design has no interaction between '$name' and '${d.variables[target].name}', so the effect is the same everywhere" }
+            }
+            if used[v] { fail BadDesign { reason: "'$name' is given twice" } }
+            used[v] = true
+            return v
+        }
+    }
+    fail BadDesign { reason: "'$name' is not in the design" }
+}
+
+fn compare_variable(mut d: Design, target: u64, c: Comparison) fails { BadDesign } {
+    let v: Variable = d.variables[target].clone()
+    let group: str = c.group.clone()
+    let reference: str = c.reference.clone()
+    if v.numeric {
+        if !group.is_empty() || !reference.is_empty() { fail BadDesign { reason: "'${v.name}' is a number, so it has no groups to choose" } }
+        group = "1"
+        reference = "0"
+    } else if group.is_empty() && reference.is_empty() {
+        group = v.levels[v.levels.len() - 1].clone()
+        reference = v.levels[0].clone()
+    }
+    if group == reference { fail BadDesign { reason: "cannot compare '$group' with itself" } }
+
+    // Settings whose model rows add up to the contrast, with their signs.
+    let start: Setting = baseline(d.variables)
+    let used: Vec<bool> = Vec.filled<bool>(d.variables.len(), false)
+    let place: str = ""
+    let at_start: bool = true
+    for w in c.within {
+        let k: u64 = partner(d, target, w.variable, mut used)?
+        put(mut start, d.variables, k, w.value)?
+        if start.level[k] != 0 || start.value[k] != 0.0 { at_start = false }
+    }
+    let high: Setting = start.clone()
+    let low: Setting = start.clone()
+    put(mut high, d.variables, target, group)?
+    put(mut low, d.variables, target, reference)?
+    let base: Setting = low.clone()
+    for b in c.between { for k in 0..d.variables.len() { if d.variables[k].name == b.variable { put(mut base, d.variables, k, b.reference)? } } }
+    let points: Vec<Setting> = [move high, move low]
+    let signs: Vec<f64> = [1.0, -1.0]
+    let across: str = ""
+    for b in c.between {
+        let k: u64 = partner(d, target, b.variable, mut used)?
+        if b.group == b.reference { fail BadDesign { reason: "cannot compare '${b.group}' with itself" } }
+        let next: Vec<Setting> = Vec.new<Setting>()
+        let next_signs: Vec<f64> = Vec.new<f64>()
+        for i in 0..points.len() {
+            let up: Setting = points[i].clone()
+            let down: Setting = points[i].clone()
+            put(mut up, d.variables, k, b.group)?
+            put(mut down, d.variables, k, b.reference)?
+            next.push(move up)
+            next_signs.push(signs[i])
+            next.push(move down)
+            next_signs.push(-signs[i])
+        }
+        points = move next
+        signs = move next_signs
+        across.push("${if across.is_empty() { "" } else { ", and" }} between ${b.variable} ${b.group} and ${b.variable} ${b.reference}")
+    }
+    for k in 0..d.variables.len() {
+        let is_between: bool = false
+        for b in c.between { if b.variable == d.variables[k].name { is_between = true } }
+        if k == target || is_between || !interact(d, target, k) { continue }
+        let shown: str = if d.variables[k].numeric { "${start.value[k]}" } else { d.variables[k].levels[start.level[k]].clone() }
+        place.push("${if place.is_empty() { " at" } else { "," }} ${d.variables[k].name} $shown")
+    }
+
+    let first: Setting = baseline(d.variables)
     let contrast: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
-    let chosen: Vec<bool> = Vec.filled<bool>(d.n, false)
-    let before: u64 = d.p - d.levels.len()
-    for k in 0..d.levels.len() {
-        let sign: f64 = if d.levels[k] == group { 1.0 } else if d.levels[k] == reference { -1.0 } else { 0.0 }
-        // The first level is part of the intercept and has no coefficient.
-        if k > 0 { contrast[before + k] = sign }
-        if sign != 0.0 { for i in 0..d.n { if d.level_of[i] == k { chosen[i] = true } } }
+    for i in 0..points.len() {
+        let row = model_row(d.variables, d.terms, points[i], first)
+        for j in 0..d.p { contrast[j] = contrast[j] + signs[i] * row[j] }
+    }
+    let positive: bool = false
+    let negative: bool = false
+    for w in contrast {
+        if w > 0.0 { positive = true }
+        if w < 0.0 { negative = true }
+    }
+    if !positive && !negative {
+        fail BadDesign { reason: "the design has no interaction that lets this effect differ, or no effect here at all" }
+    }
+
+    // DESeq2's rule for genes without reads: for a plain comparison of two groups it looks at those
+    // groups, and otherwise, if the contrast has both signs, at the samples its coefficients touch.
+    let chosen: Vec<bool> = Vec.new<bool>()
+    let plain: bool = !v.numeric && c.between.is_empty() && at_start
+    if plain || (positive && negative) {
+        for i in 0..d.n {
+            let touched: f64 = 0.0
+            for j in 0..d.p { if contrast[j] != 0.0 { touched = touched + d.x[i * d.p + j] } }
+            chosen.push(if plain { v.levels[v.level_of[i]] == group || v.levels[v.level_of[i]] == reference } else { touched != 0.0 })
+        }
     }
     d.contrast = move contrast
+    d.base = move base
+    d.points = move points
+    d.signs = move signs
     d.chosen = move chosen
-    d.compared = "${d.factor} $group with $reference"
+    let what: str = if v.numeric { "each unit of ${v.name}" } else { "${v.name} $group with $reference" }
+    d.compared = if across.is_empty() { "$what$place" } else { "the effect of $what$place,$across" }
 }
 
 /// Finishes a design from the columns of its model matrix.
@@ -175,7 +521,7 @@ fn from_columns(columns: Vec<Vec<f64>>) -> Design fails { BadDesign } {
         let after: f64 = 0.0
         for i in 0..n { after = after + q[i * p + j] * q[i * p + j] }
         if std.f64.sqrt(after) <= 0.0000001 * std.f64.sqrt(before) {
-            fail BadDesign { reason: "the factors overlap completely, so their effects cannot be told apart" }
+            fail BadDesign { reason: "the factors overlap completely, so their effects cannot be told apart; an interaction also needs its factors on their own, as in cell*drug" }
         }
         let norm: f64 = std.f64.sqrt(after)
         r[j * p + j] = norm
@@ -213,7 +559,8 @@ fn from_columns(columns: Vec<Vec<f64>>) -> Design fails { BadDesign } {
     contrast[p - 1] = 1.0
     Design {
         n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), two_groups: false,
-        factor: "", levels: Vec.new<str>(), level_of: Vec.new<u64>(), contrast, chosen: Vec.new<bool>(), compared: "",
+        variables: Vec.new<Variable>(), terms: Vec.new<Term>(), contrast, points: Vec.new<Setting>(), signs: Vec.new<f64>(),
+        base: baseline(Vec.new<Variable>()), chosen: Vec.new<bool>(), compared: "",
     }
 }
 

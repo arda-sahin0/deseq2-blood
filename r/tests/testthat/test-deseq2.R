@@ -45,6 +45,43 @@ test_that("results match those saved from DESeq2", {
               saved("mixed_low_ctl"), 0.004)
 })
 
+test_that("interactions work as in DESeq2", {
+  s <- load_study("cells")
+  saved <- function(name) read.delim(file.path(data, paste0("cells_", name, "_r.tsv")))
+  run <- function(...) deseq2(s$counts, s$samples, ~ cell * drug, ...)
+  drug <- c("drug", "trt", "ctl")
+  expect_message(got <- run(), "between cell C and cell A")
+  expect_same(got, saved("default"))
+  expect_no_message(got <- run(contrast = drug, within = c(cell = "B"), shrink = TRUE))
+  expect_same(got, saved("in_B"))
+  expect_equal(got$shrunkLFC, saved("in_B")$shrunkLFC, tolerance = 0.01)
+  expect_same(run(contrast = drug, between = c("cell", "C", "B")), saved("C_vs_B"))
+  expect_same(run(contrast = c("drug", "low", "trt")), saved("low_trt"))
+  expect_same(deseq2(s$counts, s$samples, ~ cell + cell:drug, drug, within = list(cell = "B")), saved("nested"))
+  expect_same(run(contrast = drug), run_original(s, ~ cell * drug, contrast = drug))
+  # The factor that comes first can be compared too, and the levels set what is the reference.
+  s$samples$cell <- relevel(s$samples$cell, "C")
+  expect_same(run(contrast = c("cell", "A", "B")), run_original(s, ~ cell * drug, contrast = c("cell", "A", "B")))
+  expect_same(suppressMessages(run()), run_original(s, ~ cell * drug))
+  expect_same(deseq2(s$counts, s$samples, ~ cell * drug + drug, contrast = drug), run_original(s, ~ cell * drug, contrast = drug))
+  expect_error(run(contrast = drug, within = "B"), "must be named")
+  expect_error(run(contrast = drug, within = c(cell = "D")), "not a group of 'cell'")
+  expect_error(run(contrast = drug, between = c("cell", "B")), "three names")
+  expect_error(deseq2(s$counts, s$samples, ~ cell + drug, drug, within = c(cell = "B")), "no interaction")
+})
+
+test_that("interactions with a measurement and of three factors work as in DESeq2", {
+  drug <- c("drug", "trt", "ctl")
+  s <- load_study("ages")
+  expect_same(deseq2(s$counts, s$samples, ~ age * drug, drug, within = c(age = 1.5)),
+              read.delim(file.path(data, "ages_at_1.5_r.tsv")))
+  s <- load_study("threeway")
+  expect_same(deseq2(s$counts, s$samples, ~ sex * cell * drug, drug, within = c(sex = "m"), between = c("cell", "B", "A")),
+              read.delim(file.path(data, "threeway_m_B_vs_A_r.tsv")))
+  expect_same(suppressMessages(deseq2(s$counts, s$samples, ~ sex * cell * drug)),
+              read.delim(file.path(data, "threeway_default_r.tsv")))
+})
+
 test_that("the fallback trend works as in DESeq2", {
   for (name in c("hump", "few")) {
     s <- load_study(name)
@@ -134,7 +171,8 @@ test_that("bad input is explained", {
   expect_error(try_it(t(x)), "t\\(counts\\)")
   expect_error(try_it(samples = s$samples[-1, ]), "same samples")
   expect_error(try_it(design = ~ cell + condition), "no column called 'cell'")
-  expect_error(try_it(design = ~ pair * condition), "interactions")
+  expect_error(try_it(design = ~ pair * condition), "no replicates")
+  expect_error(try_it(contrast = list("a", "b")), "within and between")
   expect_error(try_it(design = ~ 0 + condition), "intercept")
   expect_error(try_it(design = ~ 1), "nothing to compare")
   expect_error(try_it(contrast = c("condition", "mid", "ctl")), "not a group")

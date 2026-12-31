@@ -44,6 +44,46 @@ def test_matches_r(name, design, compare, saved):
         np.testing.assert_allclose(got[column], want[column], rtol=0.004 if name == "mixed" else 1e-4, atol=1e-6)
 
 
+@pytest.mark.parametrize("name, design, compare, where, saved", [
+    ("cells", "cell*drug", ("trt", "ctl"), dict(between=("cell", "C", "A")), "default"),
+    ("cells", "cell + drug + cell:drug", ("trt", "ctl"), dict(within={"cell": "B"}), "in_B"),
+    ("cells", "cell*drug", ("trt", "ctl"), dict(between=[("cell", "C", "B")]), "C_vs_B"),
+    ("cells", "cell*drug", ("low", "trt"), dict(within={"cell": "A"}), "low_trt"),
+    ("cells", "cell + cell:drug", ("trt", "ctl"), dict(within={"cell": "B"}), "nested"),
+    ("ages", "number(age) * drug", ("trt", "ctl"), dict(within={"age": 1.5}), "at_1.5"),
+    ("threeway", "sex*cell*drug", ("trt", "ctl"), dict(within={"sex": "m"}, between=("cell", "B", "A")), "m_B_vs_A"),
+])
+def test_interactions_match_r(name, design, compare, where, saved):
+    counts, samples = load(name)
+    got = deseq2(counts, samples, design, compare, **where)
+    want = pd.read_csv(DATA / f"{name}_{saved}_r.tsv", sep="\t")
+    for column in ("log2FoldChange", "lfcSE", "stat", "pvalue", "padj"):
+        np.testing.assert_allclose(got[column], want[column], rtol=1e-4, atol=1e-6)
+
+
+@pytest.mark.parametrize("design, compare, where, reason", [
+    ("cell*drug", ("trt", "ctl"), {}, "depends on 'cell'"),
+    ("cell*drug", None, dict(within={"cell": "B"}), "compare must name"),
+    ("cell*drug", ("trt", "ctl"), dict(within="B"), "within must be a dict"),
+    ("cell*drug", ("trt", "ctl"), dict(within={"cell": "D"}), "not a group of 'cell'"),
+    ("cell*drug", ("trt", "ctl"), dict(between=("cell", "B")), "between must name"),
+    ("cell*drug", ("trt", "ctl"), dict(between=("cell", "B", "B")), "with itself"),
+    ("cell + drug", ("trt", "ctl"), dict(within={"cell": "B"}), "no interaction"),
+    ("cell:drug", ("trt", "ctl"), dict(within={"cell": "B"}), "on their own"),
+    ("cell*sex", ("m", "f"), {}, "no column called 'sex'"),
+])
+def test_unclear_interactions_are_explained(design, compare, where, reason):
+    with pytest.raises(ValueError, match=reason):
+        deseq2(*load("cells"), design, compare, **where)
+
+
+def test_column_names_may_contain_operators():
+    counts, samples = load("four")
+    want = deseq2(counts, samples, "condition", ("B", "A"))
+    got = deseq2(counts, samples.rename(columns={"condition": "a:b*c"}), "a:b*c", ("B", "A"))
+    pd.testing.assert_frame_equal(got, want, check_exact=True)
+
+
 def test_shrinkage_adds_columns_only(paired):
     plain = deseq2(*paired, "pair + condition", groups(paired))
     shrunk = deseq2(*paired, "pair + condition", groups(paired), shrink=True)

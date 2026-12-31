@@ -1,0 +1,151 @@
+// Checks interactions against R's DESeq2 1.46.0 and apeglm 1.28.0, whose results are saved in
+// testdata/designs/. These tests read files, so they need native test runs.
+namespace deseq2.interaction_checks
+
+fn between(variable: str, group: str, reference: str) -> deseq2.design.Between {
+    deseq2.design.Between { variable: variable.clone(), group: group.clone(), reference: reference.clone() }
+}
+
+fn within(variable: str, value: str) -> deseq2.design.Within {
+    deseq2.design.Within { variable: variable.clone(), value: value.clone() }
+}
+
+fn effect(group: str, reference: str, places: Vec<deseq2.design.Within>, across: Vec<deseq2.design.Between>) -> Option<deseq2.design.Comparison> {
+    .Some(deseq2.design.Comparison { group: group.clone(), reference: reference.clone(), within: places.clone(), between: across.clone() })
+}
+
+/// Compares one effect with R. Returns how many shrunken fold changes are more than 0.02 (log2) away
+/// from apeglm's, whose search stops a little early, more so in large designs. For genes with two plausible
+/// answers it may also pick the other one.
+fn check(study: str, formula: str, wanted: Option<deseq2.design.Comparison>, saved: str, tol: f64) -> u64 needs { std.sys.Fs } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} {
+    let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$study.tsv")?)?
+    let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${study}_samples.tsv")?, c.samples, formula)?
+    if wanted is .Some(w) { deseq2.design.compare(mut d, w)? }
+    let r = deseq2.results.run(c, d)?
+    let s = deseq2.shrink.run(c, d, r)
+    let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${study}_${saved}_r.tsv")?}"
+    let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
+    for k in 0..names.len() {
+        let expected = deseq2.dispersion_checks.column(want, names[k])
+        assert expected.len() == c.genes.len()
+        for i in 0..c.genes.len() {
+            let got: f64 = if k == 0 { r.base_mean[i] } else if k == 1 { r.log2_fold_change[i] } else if k == 2 { r.se[i] }
+                else if k == 3 { r.stat[i] } else if k == 4 { r.pvalue[i] } else if k == 5 { r.padj[i] } else { r.dispersion[i] }
+            assert deseq2.dispersion_checks.same(got, expected[i], tol)
+        }
+    }
+    let change = deseq2.dispersion_checks.column(want, "shrunkLFC")
+    let off: u64 = 0
+    for i in 0..c.genes.len() {
+        assert std.f64.is_nan(s.change[i]) == (change[i] == "NA")
+        if change[i] != "NA" && std.f64.abs(s.change[i] - std.num.parse_f64(change[i])?) > 0.02 { off = off + 1 }
+    }
+    off
+}
+
+test "effects of an interaction match R" {
+    provide { std.sys.Host } {
+        let formula = "cell*drug"
+        assert check("cells", formula, .None, "default", 1e-6)? <= 8
+        assert check("cells", formula, effect("trt", "ctl", [within("cell", "B")], []), "in_B", 1e-6)? <= 1
+        assert check("cells", formula, effect("trt", "ctl", [], [between("cell", "C", "B")]), "C_vs_B", 1e-6)? <= 8
+        assert check("cells", formula, effect("low", "trt", [], []), "low_trt", 1e-6)? <= 8
+        assert check("cells", "cell + cell:drug", effect("trt", "ctl", [within("cell", "B")], []), "nested", 1e-6)? <= 0
+    }
+}
+
+test "interactions with a number match R" {
+    provide { std.sys.Host } {
+        assert check("ages", "number(age)*drug", .None, "default", 1e-4)? <= 0
+        assert check("ages", "number(age)*drug", effect("trt", "ctl", [within("age", "1.5")], []), "at_1.5", 1e-4)? <= 0
+        assert check("ages", "number(age) + number(age):drug", .None, "alone", 5e-4)? <= 0
+    }
+}
+
+test "interactions of three factors match R" {
+    provide { std.sys.Host } {
+        assert check("threeway", "sex*cell*drug", .None, "default", 1e-6)? <= 2
+        assert check("threeway", "sex*cell*drug", effect("trt", "ctl", [within("sex", "m")], [between("cell", "B", "A")]), "m_B_vs_A", 1e-6)? <= 0
+    }
+}
+
+const TABLE: str = "sample\tcell\tdrug\tage\na\tA\tctl\t1\nb\tA\ttrt\t2\nc\tB\tctl\t4\nd\tB\ttrt\t8\ne\tA\tctl\t3\nf\tA\ttrt\t5\ng\tB\tctl\t7\nh\tB\ttrt\t6\n"
+
+fn read(formula: str) -> deseq2.design.Design fails { deseq2.counts.BadTable, deseq2.design.BadDesign } {
+    deseq2.design.parse_tsv(TABLE, "a b c d e f g h".split(" "), formula)?
+}
+
+fn problem(formula: str, wanted: Option<deseq2.design.Comparison>) -> str {
+    let d = read(formula) catch {
+        deseq2.design.BadDesign { reason } => return reason,
+        _ => return "bad table",
+    }
+    if wanted is .Some(w) {
+        deseq2.design.compare(mut d, w) catch { deseq2.design.BadDesign { reason } => return reason }
+    }
+    ""
+}
+
+test "interactions are coded as in R" {
+    let d = read("cell*drug")?
+    assert d.p == 4 && d.cells == 4
+    assert d.contrast == [0.0, 0.0, 0.0, 1.0]
+    assert d.compared == "the effect of drug trt with ctl, between cell B and cell A"
+    // The first four samples: A ctl, A trt, B ctl, B trt.
+    for i in 0..16u64 { assert d.x[i] == [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0][i] }
+    assert read("cell + drug + cell:drug")?.x == d.x
+    assert read("cell + cell*drug")?.x == d.x
+    // Without drug on its own, each cell gets its own drug effect.
+    let nested = read("cell + cell:drug")?
+    assert nested.contrast == [0.0, 0.0, 0.0, 1.0]
+    assert nested.compared == "drug trt with ctl at cell B"
+    for i in 0..16u64 { assert nested.x[i] == [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0][i] }
+}
+
+test "effects are found in the coefficients" {
+    let d = read("cell*drug")?
+    let w = effect("trt", "ctl", [], [])
+    if w is .Some(c) { deseq2.design.compare(mut d, c)? }
+    assert d.contrast == [0.0, 0.0, 1.0, 0.0]
+    assert d.compared == "drug trt with ctl at cell A"
+    assert d.chosen.len() == 8
+    if effect("trt", "ctl", [within("cell", "B")], []) is .Some(c) { deseq2.design.compare(mut d, c)? }
+    assert d.contrast == [0.0, 0.0, 1.0, 1.0]
+    assert d.chosen.is_empty()
+    if effect("ctl", "trt", [], [between("cell", "A", "B")]) is .Some(c) { deseq2.design.compare(mut d, c)? }
+    assert d.contrast == [0.0, 0.0, 0.0, 1.0]
+    let n = read("drug*number(age)")?
+    assert n.compared == "the effect of each unit of age, between drug trt and drug ctl"
+    if effect("", "", [within("drug", "trt")], []) is .Some(c) { deseq2.design.compare(mut n, c)? }
+    assert n.contrast == [0.0, 0.0, 1.0, 1.0]
+}
+
+test "unclear comparisons are refused" {
+    assert problem("cell*drug", .None) == ""
+    assert problem("cell + drug", effect("trt", "ctl", [within("cell", "B")], [])).contains("no interaction")
+    assert problem("cell + drug", effect("trt", "ctl", [], [between("cell", "B", "A")])).contains("no interaction")
+    assert problem("cell*drug", effect("trt", "ctl", [within("cell", "D")], [])).contains("not a group")
+    assert problem("cell*drug", effect("trt", "ctl", [within("age", "1")], [])).contains("not in the design")
+    assert problem("cell*drug", effect("trt", "ctl", [within("drug", "trt")], [])).contains("being compared")
+    assert problem("cell*drug", effect("trt", "ctl", [within("cell", "B")], [between("cell", "B", "A")])).contains("twice")
+    assert problem("cell*drug", effect("trt", "ctl", [], [between("cell", "B", "B")])).contains("with itself")
+    assert problem("number(age)*drug", effect("trt", "ctl", [within("age", "old")], [])).contains("is a number")
+    assert problem("drug*number(age)", effect("1", "2", [], [])).contains("no groups to choose")
+    assert problem("cell:drug", .None).contains("on their own")
+    assert problem("cell*cell", .None).contains("twice")
+    assert problem("cell:drug + drug:cell", .None).contains("twice")
+    assert problem("age + number(age)", .None).contains("both as a number")
+    // No B samples with the drug, so that effect cannot be measured.
+    let gap = TABLE.replace("d\tB\ttrt", "d\tA\ttrt").replace("h\tB\ttrt", "h\tA\ttrt")
+    deseq2.design.parse_tsv(gap, "a b c d e f g h".split(" "), "cell*drug") catch {
+        deseq2.design.BadDesign { reason } => {
+            assert reason.contains("no sample has cell B with drug trt")
+            return
+        },
+        _ => ?,
+    }
+    assert false
+}

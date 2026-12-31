@@ -19,6 +19,7 @@ results.sort_values("padj").head(20)
   they hold whole numbers. Write `number(age)` for a measurement, and center and scale large ones.
 - **compare:** `(group, reference)`. A positive fold change means higher in the first. It is required,
   so that the direction is never a surprise.
+- **within** and **between:** for interactions, see below.
 - **alpha:** the adjusted p-value cutoff you will use, 0.1 by default. All genes stay in the result; the
   filtering step aims to find the most genes at this cutoff.
 - **lfc_threshold:** tests for a change larger than this log2 fold change, instead of any change. For more
@@ -29,6 +30,19 @@ The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN
 leaves out on purpose. `results.attrs["size_factors"]` holds the size factors, and
 `results.attrs["dispersion_trend"]` says `"local"` where DESeq2's usual dispersion curve did not fit and a
 local regression took its place, as in DESeq2.
+
+## Interactions
+
+Write `"cell*drug"` when the effect of a drug may depend on the cell line. You then say which effect you want:
+
+```python
+pair = ("treated", "control")
+deseq2(counts, samples, "cell*drug", compare=pair, within={"cell": "B"})           # the effect in B
+deseq2(counts, samples, "cell*drug", compare=pair, between=("cell", "B", "A"))     # how much larger it is in B than in A
+```
+
+Use `between` to find genes that respond differently. Genes that are significant in one cell line but not in
+the other do not show that. With three interacting columns, `within` and `between` can be combined.
 
 ## Requirements
 

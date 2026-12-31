@@ -11,7 +11,9 @@ deseq2(
   contrast = NULL,
   shrink = FALSE,
   alpha = 0.1,
-  lfcThreshold = 0
+  lfcThreshold = 0,
+  within = NULL,
+  between = NULL
 )
 }
 \arguments{
@@ -36,6 +38,12 @@ genes from the result; the filtering step aims to find the most genes at this cu
 \item{lfcThreshold}{Test for a change larger than this log2 fold change, instead of any change, as in
 DESeq2's \code{results()} with \code{altHypothesis = "greaterAbs"}. For example, \code{log2(1.5)} asks for more
 than 1.5 times, up or down.}
+
+\item{within}{With an interaction, where to measure the effect: \code{c(cell = "B")} compares the groups in
+cell B. In DESeq2 this takes a list contrast that adds the interaction coefficient.}
+
+\item{between}{With an interaction, how much the effect differs: \code{c("cell", "B", "A")} gives the effect
+in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.}
 }
 \value{
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},
@@ -50,7 +58,11 @@ compiled port of DESeq2.
 \details{
 As in DESeq2, numeric columns in the design are measurements, whose fold change is per unit; all
 other columns are categories, and the first level of a factor is its reference. Center and scale
-large measurements. Interactions and design matrices are not supported.
+large measurements. Design matrices are not supported.
+
+With an interaction such as \code{~ cell * drug}, the effect of drug may differ between cells. As in DESeq2,
+the default is then the last interaction coefficient: how much the effect differs between the last
+and first levels. \code{contrast = c("drug", "treated", "control")} gives the effect in the first cell.
 }
 \examples{
 set.seed(1)

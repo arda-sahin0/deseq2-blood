@@ -13,6 +13,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | `lgamma`, `digamma`, `trigamma` | Done, checked against mpmath |
 | Dispersion estimation | Done, matches R's DESeq2 1.46.0 (see limits below) |
 | Designs with several factors, categories or numbers | Done, matches R's DESeq2 1.46.0 (see limits below) |
+| Interactions between factors | Done, matches R's DESeq2 1.46.0 (see "Interactions") |
 | Model fitting and Wald test | Done, matches R's DESeq2 1.46.0 |
 | Outlier removal and replacement (Cook's distance) | Done, matches R's DESeq2 1.46.0 |
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
@@ -57,6 +58,33 @@ is compared; without a design, the second column is used.
   factor. As in R, a gene without reads in either chosen group is then reported as unchanged (p = 1).
 - `number(age)` treats a column as a measurement. Its fold change is per unit. R loses accuracy when
   such values are large, so compare with R only after centering and scaling them, as DESeq2 advises.
+
+## Interactions
+
+Write `cell*drug` when the effect of a drug may depend on the cell line. It is short for
+`cell + drug + cell:drug`, as in R. Then there are several effects to ask for:
+
+```sh
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "cell*drug" treated control --within cell B
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "cell*drug" treated control --between cell B A
+```
+
+- `--within cell B`: the effect of the drug in cell line B.
+- `--between cell B A`: how much larger the effect is in B than in A. Genes that are significant here
+  respond differently. Finding genes significant in one cell line but not in the other does not show that.
+- Groups with neither: the effect in the first cell line, like `contrast = c("drug", "treated", "control")`
+  in R.
+- No groups either: the last interaction coefficient, as in R. That compares the last levels with the first.
+
+The program says on stderr which effect it reports. The groups belong to the last factor written. With
+three factors, both options can be used together, and `--between` can be repeated. For a measurement,
+`--within age 1.5` gives the effect at that value. As in R, `cell + cell:drug` gives each cell line its own
+drug effect without a shared one.
+
+30 effects in nine designs, three of them on real data (Bottomly, strain by batch), had the same significant genes
+as in DESeq2, with p-values within 0.03%. Shrunken fold changes typically differed from apeglm's by 0.001
+(log2) or less. In designs with 9 coefficients, up to 8 of 495 genes differed by 0.02 to 0.05; in the 6
+cases that were checked, this port's value fits the published formula better, as apeglm's search stops early.
 
 ## Cutoffs
 
@@ -104,7 +132,7 @@ even where outliers were replaced.
 
 ## Limits
 
-- No interactions between factors (`a:b`), no observation weights, and at least one more sample than
+- No observation weights, and at least one more sample than
   coefficients.
 - With 1 to 3 more samples than coefficients, DESeq2 compares the data with random numbers from a fixed
   seed. `small_study_tables.blood` holds those exact simulations, made with R 4.5.2.
