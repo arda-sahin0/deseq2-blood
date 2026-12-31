@@ -190,15 +190,27 @@ To repeat it in Ubuntu, build with `blood build deseq2.main.main --opt 3 -o dese
 | | | batch + condition | 2,472, same list | 1.7 s | 16.1 s |
 | airway, human cells, dexamethasone | 4 and 4 | condition | 3,384, same list | 1.3 s | 18.3 s |
 | | | batch + condition | 4,819, same list | 2.2 s | 17.8 s |
+| Hammer, rat nerve injury | 4 and 4 | batch + condition | 8,722, same list | 1.7 s | 9.7 s |
+| | | batch * condition | 27, same list | 1.4 s | 9.6 s |
+| Gilad, human liver, women and men | 3 and 3 | condition | 4, same list | 0.6 s | 7.6 s |
+| Sultan, two human cell lines | 2 and 2 | condition | 2,840, same list | 0.4 s | 5.3 s |
+| Cheung, human blood cells, women and men | 17 and 24 | condition | 24, same list | 3.3 s | 21.5 s |
+| Montgomery and Pickrell, two populations | 60 and 69 | condition | 5,621, same list | 8.3 s | 39.3 s |
 
 Bottomly has 36,536 genes and airway 64,102. "Batch" is the experiment number in Bottomly and the
-cell line in airway. No p-value was off by more than 0.1%, and the same ones were missing. Times are
-the mean of 2 runs.
+cell line in airway, and the time point in Hammer. The last five studies have 29,516 to 52,580 genes.
+The same p-values were missing in every study, and only one, in Hammer, was off by more than 0.1% (0.26%).
+Times for the first two studies are the mean of 2 runs. The others were timed once, from R, with several
+programs running, so they are rougher.
+
+In Montgomery and Pickrell the two populations come from two different labs, so population and lab
+cannot be told apart there. It is used here only to compare the programs.
 
 The files are not in this repository. To repeat the comparison, download them:
 
 - `bottomly_count_table.txt` and `bottomly_phenodata.txt` into `realdata/bottomly/`, from
   `countTables/` and `phenotypeTables/` at https://bowtie-bio.sourceforge.net/recount/
+- optionally the same two files for `hammer`, `gilad`, `sultan`, `cheung` and `montpick`, each into its own folder
 - `airway_rawcounts.csv` and `airway_metadata.csv` into `realdata/airway/`, from `data/` at
   https://github.com/bioconnector/workshops
 
