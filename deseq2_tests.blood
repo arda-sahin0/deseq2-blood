@@ -6,12 +6,14 @@ fn close(got: f64, want: f64, tol: f64) -> bool {
 }
 
 test "size factors match a hand-worked table" {
-    // Sample b is exactly twice a; the zero row is left out. Factors: 1/sqrt(2) and sqrt(2).
-    let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t10\t20\ng2\t3\t6\ng3\t0\t500\ng4\t7\t14\n")?
-    let f = deseq2.size_factors.estimate(c)?
-    assert f.len() == 2
-    assert close(f[0], 0.7071067811865476, 1e-14)
-    assert close(f[1], 1.4142135623730951, 1e-14)
+    provide { std.tasks.PoolTasks } {
+        // Sample b is exactly twice a; the zero row is left out. Factors: 1/sqrt(2) and sqrt(2).
+        let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t10\t20\ng2\t3\t6\ng3\t0\t500\ng4\t7\t14\n")?
+        let f = deseq2.size_factors.estimate(c, 0)?
+        assert f.len() == 2
+        assert close(f[0], 0.7071067811865476, 1e-14)
+        assert close(f[1], 1.4142135623730951, 1e-14)
+    }
 }
 
 test "median averages the middle pair" {
@@ -20,9 +22,11 @@ test "median averages the middle pair" {
 }
 
 test "all genes with zeros is refused" {
-    let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t0\t20\ng2\t3\t0\n")?
-    let r = try deseq2.size_factors.estimate(c)
-    assert r.is_err()
+    provide { std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv("gene\ta\tb\ng1\t0\t20\ng2\t3\t0\n")?
+        let r = try deseq2.size_factors.estimate(c, 0)
+        assert r.is_err()
+    }
 }
 
 test "bad tables are refused" {
@@ -37,13 +41,15 @@ test "bad tables are refused" {
 }
 
 test "size factors match the reference data" {
-    let c = deseq2.counts.parse_tsv(deseq2.reference_data.counts())?
-    let f = deseq2.size_factors.estimate(c)?
-    let want = deseq2.reference_data.size_factors().trim().split("\n")
-    assert c.genes.len() == 400
-    assert want.len() == 12
-    assert f.len() == want.len()
-    for i in 0..f.len() { assert close(f[i], std.num.parse_f64(want[i])?, 1e-13) }
+    provide { std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv(deseq2.reference_data.counts())?
+        let f = deseq2.size_factors.estimate(c, 0)?
+        let want = deseq2.reference_data.size_factors().trim().split("\n")
+        assert c.genes.len() == 400
+        assert want.len() == 12
+        assert f.len() == want.len()
+        for i in 0..f.len() { assert close(f[i], std.num.parse_f64(want[i])?, 1e-13) }
+    }
 }
 
 test "special functions match the reference data" {

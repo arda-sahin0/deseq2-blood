@@ -6,7 +6,7 @@ fn close(got: f64, want: f64, tol: f64) -> bool { std.f64.abs(got - want) <= tol
 
 /// Returns how many genes are more than 0.02 (log2) away from apeglm. Its search stops a little
 /// early, so small differences are expected; for genes with two modes it may pick the other one.
-fn far_off(name: str, formula: str, pair: Vec<str>, scale: f64) -> u64 needs { std.sys.Fs } fails {
+fn far_off(name: str, formula: str, pair: Vec<str>, scale: f64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
@@ -17,7 +17,7 @@ fn far_off(name: str, formula: str, pair: Vec<str>, scale: f64) -> u64 needs { s
         deseq2.design.choose(mut d, pair[0], pair[1])?
         saved.push("_${pair[0]}_${pair[1]}")
     }
-    let s = deseq2.shrink.run(c, d, deseq2.results.run(c, d)?)
+    let s = deseq2.shrink.run(c, d, deseq2.results.run(c, d)?, 0)
     assert close(s.scale, scale, 0.0002)
     let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
     let change = deseq2.dispersion_checks.column(want, "shrunkLFC")
@@ -41,7 +41,7 @@ fn far_off(name: str, formula: str, pair: Vec<str>, scale: f64) -> u64 needs { s
 }
 
 test "shrunken fold changes match apeglm" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert far_off("four", "condition", [], 0.84763844539722066)? <= 2
         assert far_off("three", "condition", [], 0.88522198943928265)? == 0
         assert far_off("paired", "pair + condition", [], 0.94277451788148037)? == 0
@@ -50,7 +50,7 @@ test "shrunken fold changes match apeglm" {
 }
 
 test "shrunken fold changes of chosen groups match apeglm" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let formula = "batch + number(age) + condition"
         assert far_off("mixed", formula, ["low", "ctl"], 0.66611310844680105)? <= 3
         assert far_off("mixed", formula, ["high", "low"], 1.0)? <= 3

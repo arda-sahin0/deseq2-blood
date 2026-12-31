@@ -1,6 +1,7 @@
 # Usage: Rscript run_deseq2.R PREFIX [DESIGN [GROUP REFERENCE]]. Writes PREFIX_r.tsv, or
 # PREFIX_GROUP_REFERENCE_r.tsv, and prints seconds for each part.
 # With --alpha X or --lfc T, uses those cutoffs in results() and adds "_cutoffs" to the file name.
+# With --cores N, runs DESeq() with parallel = TRUE on N processes.
 # With --shrink, adds the columns shrunkLFC and shrunkSD from lfcShrink(type = "apeglm").
 # DESIGN is written as for the Blood program: "batch + number(age) + condition"; the last is compared.
 t0 <- proc.time()[["elapsed"]]
@@ -17,6 +18,12 @@ for (option in names(cutoffs)) {
     own <- TRUE
   }
 }
+cores <- 1
+at <- match("--cores", args)
+if (!is.na(at)) {
+  cores <- as.integer(args[at + 1])
+  args <- args[-(at + 0:1)]
+}
 shrink <- "--shrink" %in% commandArgs(TRUE)
 prefix <- args[1]
 design <- args[2]
@@ -32,7 +39,8 @@ for (i in seq_along(terms)) {
   samples[[terms[i]]] <- if (numeric[i]) as.numeric(v) else factor(v, levels = unique(v))
 }
 t2 <- proc.time()[["elapsed"]]
-dds <- DESeq(DESeqDataSetFromMatrix(counts, samples, reformulate(terms)), quiet = TRUE)
+dds <- DESeqDataSetFromMatrix(counts, samples, reformulate(terms))
+dds <- if (cores > 1) DESeq(dds, quiet = TRUE, parallel = TRUE, BPPARAM = BiocParallel::MulticoreParam(cores)) else DESeq(dds, quiet = TRUE)
 pair <- args[-(1:2)]
 chosen <- length(pair) == 2
 res <- as.data.frame(if (chosen) results(dds, contrast = c(tail(terms, 1), pair), alpha = cutoffs[["--alpha"]], lfcThreshold = cutoffs[["--lfc"]])

@@ -82,8 +82,64 @@ fn fill_mu(d: deseq2.design.Design, factors: [f64], beta: [f64], least: f64, mut
     for i in 0..d.n { mu[i] = std.f64.max(factors[i] * std.f64.exp(d.predict(i, beta)), least) }
 }
 
-fn weights(mu: [f64], alpha: f64, mut w: Vec<f64>) {
-    for i in 0..mu.len() { w[i] = mu[i] / (1.0 + alpha * mu[i]) }
+fn weights(mu: [f64], alpha: f64, mut w: [f64]) {
+    let n: u64 = if mu.len() < w.len() { mu.len() } else { w.len() }
+    for i in 0..n { w[i] = mu[i] / (1.0 + alpha * mu[i]) }
+}
+
+fn log_all(x: [f64], mut out: [f64]) {
+    let n: u64 = if x.len() < out.len() { x.len() } else { out.len() }
+    for i in 0..n { out[i] = deseq2.vector.ln(x[i]) }
+}
+
+fn log_start(y: [f64], factors: [f64], mut out: [f64]) {
+    let n: u64 = if y.len() < out.len() { y.len() } else { out.len() }
+    if factors.len() < n { n = factors.len() }
+    for i in 0..n { out[i] = deseq2.vector.ln(y[i] / factors[i] + 0.1) }
+}
+
+/// The sum of `ln(y!)`. Overwrites `part`.
+fn log_factorials(y: [f64], mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    for i in 0..n { part[i] = deseq2.vector.lgamma(y[i] + 1.0) }
+    deseq2.vector.sum(part)
+}
+
+/// The linear predictor and its exponential for each cell, and `ln(mu / factor)` for each sample.
+struct Means { eta: Vec<f64>, rate: Vec<f64>, log_ratio: Vec<f64> }
+
+/// Like `fill_mu`, but keeps the logarithms too, and computes one exponential per cell.
+fn move_means(d: deseq2.design.Design, factors: [f64], log_factors: [f64], beta: [f64], least: f64, mut m: Means, mut mu: Vec<f64>) {
+    d.predict_cells(beta, mut m.eta)
+    for c in 0..d.cells { m.rate[c] = std.f64.exp(m.eta[c]) }
+    let log_least: f64 = if least > 0.0 { std.f64.ln(least) } else { 0.0 }
+    for i in 0..d.n {
+        let c: u64 = d.cell_of[i]
+        let v: f64 = factors[i] * m.rate[c]
+        mu[i] = std.f64.max(v, least)
+        m.log_ratio[i] = if v >= least { m.eta[c] } else { log_least - log_factors[i] }
+    }
+}
+
+/// The weighted least squares target of the next step, times the weights.
+fn working_response(y: [f64], mu: [f64], log_ratio: [f64], w: [f64], mut out: [f64]) {
+    let n: u64 = if y.len() < out.len() { y.len() } else { out.len() }
+    if mu.len() < n { n = mu.len() }
+    if log_ratio.len() < n { n = log_ratio.len() }
+    if w.len() < n { n = w.len() }
+    for i in 0..n { out[i] = w[i] * (log_ratio[i] + (y[i] - mu[i]) / mu[i]) }
+}
+
+/// The part of the log likelihood that depends on the means. Overwrites `part`.
+fn moving_part(y: [f64], mu: [f64], log_ratio: [f64], log_factors: [f64], size: f64, mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    if mu.len() < n { n = mu.len() }
+    if log_ratio.len() < n { n = log_ratio.len() }
+    if log_factors.len() < n { n = log_factors.len() }
+    for i in 0..n {
+        part[i] = y[i] * (log_factors[i] + log_ratio[i]) - (y[i] + size) * deseq2.vector.log1p(mu[i] / size)
+    }
+    deseq2.vector.sum(part)
 }
 
 fn log_likelihood(y: [f64], mu: [f64], size: f64) -> f64 {
@@ -192,25 +248,31 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
     let wz: Vec<f64> = Vec.filled<f64>(n, 0.0)
 
     // Start from the least squares fit of log(normalized count + 0.1).
-    let logs: Vec<f64> = Vec.with_capacity<f64>(n)
-    for i in 0..n { logs.push(std.f64.ln(y[i] / factors[i] + 0.1)) }
-    let start = d.coefficients(d.project(logs))
+    let part: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    log_start(y, factors, mut part)
+    let start = d.coefficients(d.project(part))
+
+    // The part of the likelihood that stays the same while the means move.
+    let fixed: f64 = deseq2.dispersion.count_part(y, size, mut part) - log_factorials(y, mut part)
+    let means: Means = Means { eta: Vec.filled<f64>(d.cells, 0.0), rate: Vec.filled<f64>(d.cells, 0.0), log_ratio: Vec.filled<f64>(n, 0.0) }
+    let log_factors: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    log_all(factors, mut log_factors)
 
     let beta: Vec<f64> = start.clone()
-    fill_mu(d, factors, beta, MIN_MU, mut mu)
+    move_means(d, factors, log_factors, beta, MIN_MU, mut means, mut mu)
     let iterations: u64 = 0
     let last: f64 = 0.0
     while iterations < MAX_ITER {
         iterations = iterations + 1
         weights(mu, alpha, mut w)
-        for i in 0..n { wz[i] = w[i] * (std.f64.ln(mu[i] / factors[i]) + (y[i] - mu[i]) / mu[i]) }
+        working_response(y, mu, means.log_ratio, w, mut wz)
         beta = d.coefficients(deseq2.design.cholesky_solve(factor(w, d), d.project(wz)))
         if any_beyond(beta, LARGE) {
             iterations = MAX_ITER
             break
         }
-        fill_mu(d, factors, beta, MIN_MU, mut mu)
-        let next: f64 = -2.0 * log_likelihood(y, mu, size)
+        move_means(d, factors, log_factors, beta, MIN_MU, mut means, mut mu)
+        let next: f64 = -2.0 * (fixed + moving_part(y, mu, means.log_ratio, log_factors, size, mut part))
         let change: f64 = std.f64.abs(next - last) / (std.f64.abs(next) + 0.1)
         if std.f64.is_nan(change) {
             iterations = MAX_ITER
@@ -222,12 +284,14 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
 
     weights(mu, alpha, mut w)
     let inverse = deseq2.design.cholesky_inverse(factor(w, d), p)
-    let hat: Vec<f64> = Vec.with_capacity<f64>(n)
-    for i in 0..n {
+    let leverage: Vec<f64> = Vec.with_capacity<f64>(d.cells)
+    for c in 0..d.cells {
         let h: f64 = 0.0
-        for j in 0..p { for k in 0..p { h = h + d.q[i * p + j] * inverse[j * p + k] * d.q[i * p + k] } }
-        hat.push(w[i] * h)
+        for j in 0..p { for k in 0..p { h = h + d.cell_q[c * p + j] * inverse[j * p + k] * d.cell_q[c * p + k] } }
+        leverage.push(h)
     }
+    let hat: Vec<f64> = Vec.with_capacity<f64>(n)
+    for i in 0..n { hat.push(w[i] * leverage[d.cell_of[i]]) }
     let variance = variances(inverse, d)
     let positive: bool = true
     for v in variance { if !(v > 0.0) { positive = false } }
@@ -247,8 +311,8 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
         deviance = -2.0 * log_likelihood(y, mu, size)
         fill_mu(d, factors, beta, 0.0, mut mu)
     } else {
-        fill_mu(d, factors, beta, 0.0, mut mu)
-        deviance = -2.0 * log_likelihood(y, mu, size)
+        move_means(d, factors, log_factors, beta, 0.0, mut means, mut mu)
+        deviance = -2.0 * (fixed + moving_part(y, mu, means.log_ratio, log_factors, size, mut part))
     }
     let se: Vec<f64> = Vec.with_capacity<f64>(p)
     for k in 0..p {
@@ -262,10 +326,29 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
 }
 
 /// Fits every gene, with `dispersion` held fixed.
-pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>) -> Fit {
-    let n: u64 = d.n
+pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, threads: u64) -> Fit needs { std.tasks.Tasks } {
     let genes: u64 = c.genes.len()
-    let out: Fit = Fit {
+    let out: Fit = empty_fit(genes, d)
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> Fit =>
+        fit_of(c, factors, d, dispersion, deseq2.parallel.start(b), deseq2.parallel.end(b, genes))
+    })
+    for part in parts {
+        for v in part.change { out.change.push(v) }
+        for v in part.change_se { out.change_se.push(v) }
+        for v in part.beta { out.beta.push(v) }
+        for v in part.se { out.se.push(v) }
+        for v in part.converged { out.converged.push(v) }
+        for v in part.iterations { out.iterations.push(v) }
+        for v in part.deviance { out.deviance.push(v) }
+        for v in part.mu { out.mu.push(v) }
+        for v in part.hat { out.hat.push(v) }
+    }
+    out
+}
+
+fn empty_fit(genes: u64, d: deseq2.design.Design) -> Fit {
+    let n: u64 = d.n
+    Fit {
         change: Vec.with_capacity<f64>(genes),
         change_se: Vec.with_capacity<f64>(genes),
         beta: Vec.with_capacity<f64>(genes * d.p),
@@ -276,8 +359,14 @@ pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, 
         mu: Vec.with_capacity<f64>(genes * n),
         hat: Vec.with_capacity<f64>(genes * n),
     }
+}
+
+/// Fits the genes `from..to`.
+fn fit_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, from: u64, to: u64) -> Fit {
+    let n: u64 = d.n
+    let out: Fit = empty_fit(to - from, d)
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
-    for gene in 0..genes {
+    for gene in from..to {
         if std.f64.is_nan(dispersion[gene]) {
             out.change.push(std.f64.NAN)
             out.change_se.push(std.f64.NAN)

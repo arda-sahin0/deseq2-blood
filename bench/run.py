@@ -1,7 +1,8 @@
 """Times the Blood port against R's DESeq2 and compares their results.
 
-Usage: run.py [--shrink] [--alpha X] [--lfc T] DESEQ2_BINARY PREFIX:REPEATS[:DESIGN[:GROUP:REFERENCE]] ...
-PREFIX comes from make_input.py or prepare_real.py. DESIGN is such as "batch + condition". Runs are strictly one after another. Both programs use one core.
+Usage: run.py [--shrink] [--alpha X] [--lfc T] [--cores N] DESEQ2_BINARY PREFIX:REPEATS[:DESIGN[:GROUP:REFERENCE]] ...
+PREFIX comes from make_input.py or prepare_real.py. DESIGN is such as "batch + condition". Runs are strictly one after another, on one core each. With --cores N,
+each run is repeated with N threads (Blood) and N processes (R).
 """
 import os
 import pathlib
@@ -18,6 +19,12 @@ for option in ("--alpha", "--lfc"):
         cutoffs += sys.argv[at:at + 2]
         alpha = float(sys.argv[at + 1]) if option == "--alpha" else alpha
         del sys.argv[at:at + 2]
+
+cores = [1]
+if "--cores" in sys.argv:
+    at = sys.argv.index("--cores")
+    cores.append(int(sys.argv[at + 1]))
+    del sys.argv[at:at + 2]
 
 
 def timed(command, stdout_path):
@@ -89,10 +96,13 @@ for item in sys.argv[2:]:
     prefix, repeats, *design = item.split(":")
     name = "_".join([prefix, *design[1:], *(["cutoffs"] if cutoffs else [])])
     for i in range(int(repeats)):
-        s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design, *shrink, *cutoffs], name + "_b.tsv")
-        print(f"{name} run {i + 1}: Blood total {s:.2f} s, {m:.0f} MB", flush=True)
-        s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *design, *shrink, *cutoffs], name + "_rlog")
-        print(f"{name} run {i + 1}: R     total {s:.2f} s, {m:.0f} MB; {open(name + '_rlog').read().strip()}", flush=True)
+        for n in cores:
+            use = ["--threads", str(n)]
+            s, m = timed([sys.argv[1], prefix + ".tsv", prefix + "_samples.tsv", *design, *shrink, *cutoffs, *use], name + "_b.tsv")
+            print(f"{name} run {i + 1}, cores {n}: Blood total {s:.2f} s, {m:.0f} MB", flush=True)
+            use = ["--cores", str(n)] if n > 1 else []
+            s, m = timed(["Rscript", str(here / "run_deseq2.R"), prefix, *(design or ["condition"]), *shrink, *cutoffs, *use], name + "_rlog")
+            print(f"{name} run {i + 1}, cores {n}: R     total {s:.2f} s, {m:.0f} MB; {open(name + '_rlog').read().strip()}", flush=True)
     compare(name)
     if shrink:
         compare_shrunk(name)

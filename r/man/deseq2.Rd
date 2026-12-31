@@ -13,7 +13,8 @@ deseq2(
   alpha = 0.1,
   lfcThreshold = 0,
   within = NULL,
-  between = NULL
+  between = NULL,
+  threads = NULL
 )
 }
 \arguments{
@@ -44,6 +45,8 @@ cell B. In DESeq2 this takes a list contrast that adds the interaction coefficie
 
 \item{between}{With an interaction, how much the effect differs: \code{c("cell", "B", "A")} gives the effect
 in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.}
+
+\item{threads}{How many processor threads to use: all available ones by default. The results are the same.}
 }
 \value{
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},

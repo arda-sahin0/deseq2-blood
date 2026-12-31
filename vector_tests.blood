@@ -1,0 +1,46 @@
+// Checks the fast functions against the careful ones, which are tested against high-precision values.
+namespace deseq2.vector_checks
+
+fn close(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol * std.f64.max(1.0, std.f64.abs(b)) }
+
+test "fast functions agree with the careful ones" {
+    let x: f64 = 0.00000001
+    while x < 1000000000000.0 {
+        assert close(deseq2.vector.ln(x), std.f64.ln(x), 3e-16)
+        assert std.f64.abs(deseq2.vector.log1p(x) / std.f64.log1p(x) - 1.0) < 1e-15
+        assert close(deseq2.vector.lgamma(x), deseq2.special.lgamma(x), 1e-14)
+        assert close(deseq2.vector.digamma(x), deseq2.special.digamma(x), 1e-14)
+        x = x * 1.0137
+    }
+    assert deseq2.vector.ln(1.0) == 0.0
+}
+
+test "sums of any length" {
+    let v: Vec<f64> = Vec.new<f64>()
+    for n in 0..20u64 {
+        assert deseq2.vector.sum(v) == (n * (n + 1) / 2).to_f64()
+        v.push((n + 1).to_f64())
+    }
+}
+
+test "results do not depend on the number of threads" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/replace_input.tsv")?)?
+        let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/replace_samples.tsv")?, c.samples, "")?
+        let one = deseq2.results.run_with(c, d, 0.1, 0.0, 1)?
+        let shrunk = deseq2.shrink.run(c, d, one, 1)
+        assert one.refitted > 0
+        for threads in [0u64, 2, 7, 1000] {
+            let many = deseq2.results.run_with(c, d, 0.1, 0.0, threads)?
+            let again = deseq2.shrink.run(c, d, many, threads)
+            assert many.pvalue.len() == c.genes.len() && again.change.len() == c.genes.len()
+            for i in 0..c.genes.len() {
+                for pair in [(one.pvalue[i], many.pvalue[i]), (one.padj[i], many.padj[i]), (one.log2_fold_change[i], many.log2_fold_change[i]),
+                    (one.dispersion[i], many.dispersion[i]), (shrunk.change[i], again.change[i])] {
+                    let (a, b): (f64, f64) = pair
+                    assert std.f64.to_bits(a) == std.f64.to_bits(b) || (std.f64.is_nan(a) && std.f64.is_nan(b))
+                }
+            }
+        }
+    }
+}

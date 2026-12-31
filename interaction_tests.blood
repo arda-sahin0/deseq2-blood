@@ -17,7 +17,7 @@ fn effect(group: str, reference: str, places: Vec<deseq2.design.Within>, across:
 /// Compares one effect with R. Returns how many shrunken fold changes are more than 0.02 (log2) away
 /// from apeglm's, whose search stops a little early, more so in large designs. For genes with two plausible
 /// answers it may also pick the other one.
-fn check(study: str, formula: str, wanted: Option<deseq2.design.Comparison>, saved: str, tol: f64) -> u64 needs { std.sys.Fs } fails {
+fn check(study: str, formula: str, wanted: Option<deseq2.design.Comparison>, saved: str, tol: f64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
@@ -25,7 +25,7 @@ fn check(study: str, formula: str, wanted: Option<deseq2.design.Comparison>, sav
     let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${study}_samples.tsv")?, c.samples, formula)?
     if wanted is .Some(w) { deseq2.design.compare(mut d, w)? }
     let r = deseq2.results.run(c, d)?
-    let s = deseq2.shrink.run(c, d, r)
+    let s = deseq2.shrink.run(c, d, r, 0)
     let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${study}_${saved}_r.tsv")?}"
     let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
     for k in 0..names.len() {
@@ -47,7 +47,7 @@ fn check(study: str, formula: str, wanted: Option<deseq2.design.Comparison>, sav
 }
 
 test "effects of an interaction match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let formula = "cell*drug"
         assert check("cells", formula, .None, "default", 1e-6)? <= 8
         assert check("cells", formula, effect("trt", "ctl", [within("cell", "B")], []), "in_B", 1e-6)? <= 1
@@ -58,7 +58,7 @@ test "effects of an interaction match R" {
 }
 
 test "interactions with a number match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert check("ages", "number(age)*drug", .None, "default", 1e-4)? <= 0
         assert check("ages", "number(age)*drug", effect("trt", "ctl", [within("age", "1.5")], []), "at_1.5", 1e-4)? <= 0
         assert check("ages", "number(age) + number(age):drug", .None, "alone", 5e-4)? <= 0
@@ -66,7 +66,7 @@ test "interactions with a number match R" {
 }
 
 test "interactions of three factors match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert check("threeway", "sex*cell*drug", .None, "default", 1e-6)? <= 2
         assert check("threeway", "sex*cell*drug", effect("trt", "ctl", [within("sex", "m")], [between("cell", "B", "A")]), "m_B_vs_A", 1e-6)? <= 0
     }

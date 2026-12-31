@@ -37,13 +37,14 @@ fn keeps_p_value(c: deseq2.counts.Counts, distances: Vec<f64>, gene: u64) -> boo
 }
 
 /// The analysis with DESeq2's default cutoffs.
-pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results fails {
+pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results needs { std.tasks.Tasks } fails {
     deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
-} { run_with(c, d, 0.1, 0.0)? }
+} { run_with(c, d, 0.1, 0.0, 0)? }
 
 /// `alpha` is the adjusted p-value cutoff that the filtering aims for. `minimum` is the log2 fold
-/// change that the p-values test against: small ones mean a change larger than that.
-pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, minimum: f64) -> Results fails {
+/// change that the p-values test against: small ones mean a change larger than that. `threads` is how many
+/// to use, 0 for one per processor; it does not change the results.
+pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, minimum: f64, threads: u64) -> Results needs { std.tasks.Tasks } fails {
     deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     if !(alpha > 0.0 && alpha < 1.0) { fail deseq2.design.BadDesign { reason: "the significance cutoff must be between 0 and 1" } }
@@ -52,12 +53,12 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
     }
     let n: u64 = c.samples.len()
     let p: u64 = d.p
-    let factors = deseq2.size_factors.estimate(c)?
-    let own = deseq2.dispersion.gene_wise(c, factors, d)?
+    let factors = deseq2.size_factors.estimate(c, threads)?
+    let own = deseq2.dispersion.gene_wise(c, factors, d, threads)
     let trend = deseq2.dispersion.fit_trend(own)?
-    let last = deseq2.dispersion.shrink(c, d, own, trend)
-    let fit = deseq2.wald.fit(c, factors, d, last.dispersion)
-    let distances = deseq2.outliers.cooks(c, factors, d, fit)
+    let last = deseq2.dispersion.shrink(c, d, own, trend, threads)
+    let fit = deseq2.wald.fit(c, factors, d, last.dispersion, threads)
+    let distances = deseq2.outliers.cooks(c, factors, d, fit, threads)
     let cutoff: f64 = deseq2.special.f_quantile(0.99, p.to_f64(), (n - p).to_f64())
     let worst = deseq2.outliers.largest(distances, deseq2.outliers.in_cell_of(d, 3))
 
@@ -80,9 +81,9 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
     let refitted: u64 = 0
     if !flagged.is_empty() {
         let sub = deseq2.outliers.replace(c, factors, distances, cutoff, flagged, replaceable)
-        let sub_own = deseq2.dispersion.gene_wise(sub, factors, d)?
-        let sub_last = deseq2.dispersion.shrink_with(sub, d, sub_own, trend.for_means(sub_own), last.prior_variance)
-        let sub_fit = deseq2.wald.fit(sub, factors, d, sub_last.dispersion)
+        let sub_own = deseq2.dispersion.gene_wise(sub, factors, d, threads)
+        let sub_last = deseq2.dispersion.shrink_with(sub, d, sub_own, trend.for_means(sub_own), last.prior_variance, threads)
+        let sub_fit = deseq2.wald.fit(sub, factors, d, sub_last.dispersion, threads)
         for j in 0..flagged.len() {
             let gene: u64 = flagged[j]
             base_mean[gene] = sub_own.base_mean[j]

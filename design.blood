@@ -41,6 +41,9 @@ pub struct Design {
     /// Samples with identical rows of `x` share a cell.
     cell_of: Vec<u64>,
     cells: u64,
+    /// One row of `x` and of `q` per cell.
+    cell_x: Vec<f64>,
+    cell_q: Vec<f64>,
     /// One factor with exactly two levels.
     two_groups: bool,
     variables: Vec<Variable>,
@@ -555,10 +558,16 @@ fn from_columns(columns: Vec<Vec<f64>>) -> Design fails { BadDesign } {
         if found == first.len() { first.push(i) }
         cell_of.push(found)
     }
+    let cell_x: Vec<f64> = Vec.with_capacity<f64>(first.len() * p)
+    let cell_q: Vec<f64> = Vec.with_capacity<f64>(first.len() * p)
+    for i in first { for j in 0..p {
+        cell_x.push(x[i * p + j])
+        cell_q.push(q[i * p + j])
+    } }
     let contrast: Vec<f64> = Vec.filled<f64>(p, 0.0)
     contrast[p - 1] = 1.0
     Design {
-        n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), two_groups: false,
+        n, p, x, q, r_inverse, log_det, ridge, cell_of, cells: first.len(), cell_x, cell_q, two_groups: false,
         variables: Vec.new<Variable>(), terms: Vec.new<Term>(), contrast, points: Vec.new<Setting>(), signs: Vec.new<f64>(),
         base: baseline(Vec.new<Variable>()), chosen: Vec.new<bool>(), compared: "",
     }
@@ -578,21 +587,41 @@ pub fn Design.predict(d: Design, sample: u64, beta: [f64]) -> f64 {
     sum
 }
 
+/// The linear predictor `x . beta` of each cell.
+pub fn Design.predict_cells(d: Design, beta: [f64], mut out: Vec<f64>) {
+    for c in 0..d.cells {
+        let sum: f64 = 0.0
+        for j in 0..d.p { sum = sum + d.cell_x[c * d.p + j] * beta[j] }
+        out[c] = sum
+    }
+}
+
+fn cell_sums(d: Design, v: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled<f64>(d.cells, 0.0)
+    for i in 0..d.n {
+        let c: u64 = d.cell_of[i]
+        out[c] = out[c] + v[i]
+    }
+    out
+}
+
 /// `q' v`.
 pub fn Design.project(d: Design, v: [f64]) -> Vec<f64> {
+    let sums = cell_sums(d, v)
     let out: Vec<f64> = Vec.filled<f64>(d.p, 0.0)
-    for i in 0..d.n { for j in 0..d.p { out[j] = out[j] + d.q[i * d.p + j] * v[i] } }
+    for c in 0..d.cells { for j in 0..d.p { out[j] = out[j] + d.cell_q[c * d.p + j] * sums[c] } }
     out
 }
 
 /// `q' diag(w) q`, a full symmetric matrix.
 pub fn Design.weighted(d: Design, w: [f64]) -> Vec<f64> {
     let p: u64 = d.p
+    let sums = cell_sums(d, w)
     let out: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
-    for i in 0..d.n {
+    for c in 0..d.cells {
         for j in 0..p {
-            let wq: f64 = w[i] * d.q[i * p + j]
-            for k in 0..=j { out[j * p + k] = out[j * p + k] + wq * d.q[i * p + k] }
+            let wq: f64 = sums[c] * d.cell_q[c * p + j]
+            for k in 0..=j { out[j * p + k] = out[j * p + k] + wq * d.cell_q[c * p + k] }
         }
     }
     for j in 0..p { for k in 0..j { out[k * p + j] = out[j * p + k] } }

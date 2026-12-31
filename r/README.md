@@ -21,6 +21,9 @@ The result is a data frame with the columns of `results(DESeq(dds))`, plus `disp
 adds `shrunkLFC` and `shrunkSD`, close to `lfcShrink(type = "apeglm")`. `alpha` and `lfcThreshold` work as
 in DESeq2's `results()`. See `?deseq2` for the rest.
 
+It uses all available processor threads. On a shared computer, limit them with `threads = 2`, for example;
+the results are the same.
+
 As in DESeq2, numeric columns are measurements, so make batch numbers a `factor()`; the first level of a
 factor is its reference; and without a contrast, the last level of the last variable is compared with its
 first. Samples are matched by name when `samples` has row names. Design matrices, weights

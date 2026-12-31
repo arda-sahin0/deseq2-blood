@@ -75,19 +75,67 @@ pub fn model(d: deseq2.design.Design) -> Model {
     Model { n: d.n, p, x, target }
 }
 
-/// Minus the log posterior, up to a constant. `eta` receives the log expected counts.
-fn cost(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64, beta: [f64], mut eta: Vec<f64>) -> f64 {
-    let size: f64 = 1.0 / alpha
-    let sum: f64 = 0.0
+/// Samples with the same row in the model matrix, and one such row for each cell.
+struct Cells { of: Vec<u64>, count: u64, x: Vec<f64> }
+
+fn cells(m: Model) -> Cells {
+    let out: Cells = Cells { of: Vec.with_capacity<u64>(m.n), count: 0, x: Vec.new<f64>() }
     for i in 0..m.n {
-        let e: f64 = offset[i]
-        for j in 0..m.p { e = e + m.x[i * m.p + j] * beta[j] }
-        eta[i] = e
-        // ln(size + exp(e)) without overflow.
-        let l: f64 = std.f64.ln(size)
-        let top: f64 = std.f64.max(l, e)
-        sum = sum - y[i] * e + (y[i] + size) * (top + std.f64.ln(1.0 + std.f64.exp(std.f64.min(l, e) - top)))
+        let found: u64 = out.count
+        for c in 0..out.count {
+            let equal: bool = true
+            for j in 0..m.p { if out.x[c * m.p + j] != m.x[i * m.p + j] { equal = false } }
+            if equal { found = c }
+        }
+        if found == out.count {
+            out.count = out.count + 1
+            for j in 0..m.p { out.x.push(m.x[i * m.p + j]) }
+        }
+        out.of.push(found)
     }
+    out
+}
+
+/// One gene's data, and room to work in.
+struct Gene { y: Vec<f64>, factors: Vec<f64>, offset: Vec<f64>, mu: Vec<f64>, eta: Vec<f64>, part: Vec<f64>, weight: Vec<f64> }
+
+fn likelihood_cost(y: [f64], eta: [f64], mu: [f64], size: f64, mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    if eta.len() < n { n = eta.len() }
+    if mu.len() < n { n = mu.len() }
+    for i in 0..n { part[i] = (y[i] + size) * deseq2.vector.log1p(mu[i] / size) - y[i] * eta[i] }
+    deseq2.vector.sum(part)
+}
+
+/// Fills `part` with each sample's slope and `weight` with its curvature.
+fn slopes(y: [f64], mu: [f64], alpha: f64, mut part: [f64], mut weight: [f64]) {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    if weight.len() < n { n = weight.len() }
+    if mu.len() < n { n = mu.len() }
+    for i in 0..n {
+        let v: f64 = 1.0 + alpha * mu[i]
+        part[i] = (mu[i] - y[i]) / v
+        weight[i] = mu[i] * (1.0 + alpha * y[i]) / (v * v)
+    }
+}
+
+/// Minus the log posterior, up to a constant. Fills in the log expected counts and the expected counts.
+fn cost(m: Model, k: Cells, alpha: f64, scale: f64, beta: [f64], mut g: Gene) -> f64 {
+    let level: Vec<f64> = Vec.with_capacity<f64>(k.count)
+    let rate: Vec<f64> = Vec.with_capacity<f64>(k.count)
+    for c in 0..k.count {
+        let e: f64 = 0.0
+        for j in 0..m.p { e = e + k.x[c * m.p + j] * beta[j] }
+        // The limit keeps the expected counts finite; no fit ends up near it.
+        level.push(std.f64.min(e, 600.0))
+        rate.push(std.f64.exp(level[c]))
+    }
+    for i in 0..m.n {
+        let c: u64 = k.of[i]
+        g.eta[i] = g.offset[i] + level[c]
+        g.mu[i] = g.factors[i] * rate[c]
+    }
+    let sum: f64 = likelihood_cost(g.y, g.eta, g.mu, 1.0 / alpha, mut g.part)
     for j in 0..m.p {
         if j == m.target {
             let r: f64 = beta[j] / scale
@@ -103,27 +151,42 @@ fn cost(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64, beta: [f64], 
 /// the curvature there, on the natural log scale. The posterior can have two modes; starting from
 /// no change picks the cautious one, as apeglm usually does.
 pub fn mode(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64) -> (f64, f64) {
+    mode_in(m, cells(m), y, offset, alpha, scale)
+}
+
+fn mode_in(m: Model, cell: Cells, y: [f64], offset: [f64], alpha: f64, scale: f64) -> (f64, f64) {
     let p: u64 = m.p
     let t: u64 = m.target
-    let eta: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
+    let g: Gene = Gene {
+        y: Vec.with_capacity<f64>(m.n), factors: Vec.with_capacity<f64>(m.n), offset: Vec.with_capacity<f64>(m.n),
+        mu: Vec.filled<f64>(m.n, 0.0), eta: Vec.filled<f64>(m.n, 0.0), part: Vec.filled<f64>(m.n, 0.0), weight: Vec.filled<f64>(m.n, 0.0),
+    }
     let beta: Vec<f64> = Vec.filled<f64>(p, 0.0)
     let mean: f64 = 0.0
-    for i in 0..m.n { mean = mean + y[i] * std.f64.exp(-offset[i]) / m.n.to_f64() }
+    for i in 0..m.n {
+        g.y.push(y[i])
+        g.offset.push(offset[i])
+        g.factors.push(std.f64.exp(offset[i]))
+        mean = mean + y[i] / g.factors[i] / m.n.to_f64()
+    }
     beta[0] = std.f64.ln(mean + 0.001)
-    let now: f64 = cost(m, y, offset, alpha, scale, beta, mut eta)
+    let now: f64 = cost(m, cell, alpha, scale, beta, mut g)
     let sd: f64 = std.f64.NAN
     for round in 0..500u64 {
+        slopes(g.y, g.mu, alpha, mut g.part, mut g.weight)
+        let slope: Vec<f64> = Vec.filled<f64>(cell.count, 0.0)
+        let weight: Vec<f64> = Vec.filled<f64>(cell.count, 0.0)
+        for i in 0..m.n {
+            let c: u64 = cell.of[i]
+            slope[c] = slope[c] + g.part[i]
+            weight[c] = weight[c] + g.weight[i]
+        }
         let gradient: Vec<f64> = Vec.filled<f64>(p, 0.0)
         let h: Vec<f64> = Vec.filled<f64>(p * p, 0.0)
-        for i in 0..m.n {
-            let mu: f64 = std.f64.exp(eta[i])
-            let v: f64 = 1.0 + alpha * mu
-            let w: f64 = mu * (1.0 + alpha * y[i]) / (v * v)
-            for j in 0..p {
-                gradient[j] = gradient[j] - m.x[i * p + j] * (y[i] - mu) / v
-                for k in 0..p { h[j * p + k] = h[j * p + k] + w * m.x[i * p + j] * m.x[i * p + k] }
-            }
-        }
+        for c in 0..cell.count { for j in 0..p {
+            gradient[j] = gradient[j] + cell.x[c * p + j] * slope[c]
+            for k in 0..p { h[j * p + k] = h[j * p + k] + weight[c] * cell.x[c * p + j] * cell.x[c * p + k] }
+        } }
         for j in 0..p {
             if j != t {
                 gradient[j] = gradient[j] + LOOSE * beta[j]
@@ -160,7 +223,7 @@ pub fn mode(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64) -> (f64, 
         for halving in 0..50u64 {
             let next: Vec<f64> = Vec.with_capacity<f64>(p)
             for j in 0..p { next.push(beta[j] - part * step[j]) }
-            let value: f64 = cost(m, y, offset, alpha, scale, next, mut eta)
+            let value: f64 = cost(m, cell, alpha, scale, next, mut g)
             if value <= now {
                 now = value
                 beta = move next
@@ -177,24 +240,35 @@ pub fn mode(m: Model, y: [f64], offset: [f64], alpha: f64, scale: f64) -> (f64, 
 
 /// Shrinks the fold changes of `r`. Like DESeq2, this looks at the original counts, also for genes
 /// whose outliers were replaced.
-pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design, r: deseq2.results.Results) -> Shrunk {
+pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design, r: deseq2.results.Results, threads: u64) -> Shrunk needs { std.tasks.Tasks } {
     let scale: f64 = prior_scale(r.estimate, r.se)
     let m = model(d)
+    let cell = cells(m)
     let offset: Vec<f64> = Vec.with_capacity<f64>(m.n)
     for f in r.factors { offset.push(std.f64.ln(f)) }
-    let change: Vec<f64> = Vec.with_capacity<f64>(c.genes.len())
-    let sd: Vec<f64> = Vec.with_capacity<f64>(c.genes.len())
-    let y: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
-    for gene in 0..c.genes.len() {
-        if std.f64.is_nan(r.dispersion[gene]) {
-            change.push(std.f64.NAN)
-            sd.push(std.f64.NAN)
-            continue
+    let genes: u64 = c.genes.len()
+    let out: Shrunk = Shrunk { scale, change: Vec.with_capacity<f64>(genes), sd: Vec.with_capacity<f64>(genes) }
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (block: u64) -> Shrunk =>
+        let from: u64 = deseq2.parallel.start(block)
+        let to: u64 = deseq2.parallel.end(block, genes)
+        let part: Shrunk = Shrunk { scale, change: Vec.with_capacity<f64>(to - from), sd: Vec.with_capacity<f64>(to - from) }
+        let y: Vec<f64> = Vec.filled<f64>(m.n, 0.0)
+        for gene in from..to {
+            if std.f64.is_nan(r.dispersion[gene]) {
+                part.change.push(std.f64.NAN)
+                part.sd.push(std.f64.NAN)
+                continue
+            }
+            for i in 0..m.n { y[i] = c.at(gene, i).to_f64() }
+            let (b, s): (f64, f64) = mode_in(m, cell, y, offset, r.dispersion[gene], scale)
+            part.change.push(b / LN2)
+            part.sd.push(s / LN2)
         }
-        for i in 0..m.n { y[i] = c.at(gene, i).to_f64() }
-        let (b, s): (f64, f64) = mode(m, y, offset, r.dispersion[gene], scale)
-        change.push(b / LN2)
-        sd.push(s / LN2)
+        part
+    })
+    for part in parts {
+        for v in part.change { out.change.push(v) }
+        for v in part.sd { out.sd.push(v) }
     }
-    Shrunk { scale, change, sd }
+    out
 }

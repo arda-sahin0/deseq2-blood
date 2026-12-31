@@ -82,6 +82,26 @@ test_that("interactions with a measurement and of three factors work as in DESeq
               read.delim(file.path(data, "threeway_default_r.tsv")))
 })
 
+test_that("threads change nothing, also in forked processes", {
+  s <- load_study("cells")
+  run <- function(threads = NULL) deseq2(s$counts, s$samples, ~ cell + drug, c("drug", "trt", "ctl"), shrink = TRUE, threads = threads)
+  want <- run()
+  expect_identical(run(1), want)
+  expect_identical(run(3), want)
+  for (wrong in list(0, 1.5, NA, "2", c(1, 2))) expect_error(run(wrong), "threads must be")
+  skip_on_os("windows")
+  # Threads do not survive a fork, so a child process must start its own.
+  jobs <- lapply(1:2, function(i) parallel::mcparallel(run()))
+  got <- list()
+  deadline <- Sys.time() + 30
+  while (length(got) < 2 && Sys.time() < deadline) {
+    got <- c(got, Filter(Negate(is.null), parallel::mccollect(jobs[!vapply(jobs, function(j) as.character(j$pid), "") %in% names(got)], wait = FALSE, timeout = 1)))
+  }
+  if (length(got) < 2) tools::pskill(vapply(jobs, function(j) j$pid, 1L))
+  expect_length(got, 2)
+  for (one in got) expect_identical(one, want)
+})
+
 test_that("the fallback trend works as in DESeq2", {
   for (name in c("hump", "few")) {
     s <- load_study(name)

@@ -77,6 +77,16 @@ def test_unclear_interactions_are_explained(design, compare, where, reason):
         deseq2(*load("cells"), design, compare, **where)
 
 
+def test_threads_do_not_change_results():
+    counts, samples = load("four")
+    want = deseq2(counts, samples, "condition", ("B", "A"), shrink=True)
+    for threads in (1, 3):
+        pd.testing.assert_frame_equal(deseq2(counts, samples, "condition", ("B", "A"), shrink=True, threads=threads), want, check_exact=True)
+    for wrong in (0, -1, 1.5, True):
+        with pytest.raises(ValueError, match="threads must be"):
+            deseq2(counts, samples, "condition", ("B", "A"), threads=wrong)
+
+
 def test_column_names_may_contain_operators():
     counts, samples = load("four")
     want = deseq2(counts, samples, "condition", ("B", "A"))

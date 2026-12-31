@@ -25,6 +25,7 @@ results.sort_values("padj").head(20)
 - **lfc_threshold:** tests for a change larger than this log2 fold change, instead of any change. For more
   than 1.5 times, up or down, use `numpy.log2(1.5)`.
 - **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
+- **threads:** how many processor threads to use, all available ones if left out. The results are the same.
 
 The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN marks values DESeq2
 leaves out on purpose. `results.attrs["size_factors"]` holds the size factors, and

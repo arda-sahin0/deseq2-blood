@@ -12,7 +12,7 @@ pub fn median(move xs: Vec<f64>) -> f64 requires xs.len() > 0 {
 
 /// Median-of-ratios size factors (DESeq2 `estimateSizeFactors(type = "ratio")`): one per sample.
 /// Genes with a zero in any sample are left out.
-pub fn estimate(c: deseq2.counts.Counts) -> Vec<f64> fails { NoUsableGenes } {
+pub fn estimate(c: deseq2.counts.Counts, threads: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { NoUsableGenes } {
     let n: u64 = c.samples.len()
     let logs: Vec<f64> = Vec.new<f64>()
     let used: u64 = 0
@@ -23,7 +23,7 @@ pub fn estimate(c: deseq2.counts.Counts) -> Vec<f64> fails { NoUsableGenes } {
         let sum: f64 = 0.0
         let start: u64 = logs.len()
         for s in 0..n {
-            let l: f64 = std.f64.ln(c.at(g, s).to_f64())
+            let l: f64 = deseq2.vector.ln(c.at(g, s).to_f64())
             logs.push(l)
             sum = sum + l
         }
@@ -32,11 +32,9 @@ pub fn estimate(c: deseq2.counts.Counts) -> Vec<f64> fails { NoUsableGenes } {
         used = used + 1
     }
     if used == 0 { fail NoUsableGenes {} }
-    let out: Vec<f64> = Vec.with_capacity<f64>(n)
-    for s in 0..n {
+    std.tasks.for_n_bounded(n, deseq2.parallel.workers(threads), { (s: u64) -> f64 =>
         let column: Vec<f64> = Vec.with_capacity<f64>(used)
         for g in 0..used { column.push(logs[g * n + s]) }
-        out.push(std.f64.exp(median(move column)))
-    }
-    out
+        std.f64.exp(median(move column))
+    })
 }

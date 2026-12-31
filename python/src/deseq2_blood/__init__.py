@@ -12,7 +12,8 @@ __version__ = "0.1.0"
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 
 
-def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0, within=None, between=None):
+def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0, within=None, between=None,
+           threads=None):
     """Find genes whose expression differs between two groups of samples.
 
     Parameters
@@ -43,6 +44,8 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     between : (column, group, reference)
         With an interaction, how much the effect differs: between=("cell", "B", "A") gives the effect in
         cell B minus the effect in cell A. A list of these goes with interactions of three columns or more.
+    threads : int
+        How many processor threads to use: all available ones if left out. The results are the same.
 
     Returns
     -------
@@ -51,11 +54,13 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. Values that DESeq2 leaves
         out are NaN. `.attrs` holds the size factors and other details of the run.
     """
+    if threads is not None and (isinstance(threads, bool) or int(threads) != threads or threads < 1):
+        raise ValueError("threads must be a whole number of 1 or more")
     values = _check_counts(counts)
     texts = _describe(counts, samples, design, compare, within, between)
     status, message, info, numbers, factors = _library.run(
         bytearray(values.tobytes()), *values.shape, texts, bool(shrink),
-        float(alpha), float(lfc_threshold),
+        float(alpha), float(lfc_threshold), int(threads or 0),
     )
     if status == _library.REFUSED:
         raise ValueError(message)

@@ -6,12 +6,12 @@ fn same(got: f64, want: str, tol: f64) -> bool { deseq2.dispersion_checks.same(g
 
 /// Runs one saved dataset, comparing two chosen groups unless `pair` is empty. Returns how many
 /// genes are off by more than 1e-6 anywhere.
-fn compare(name: str, formula: str, pair: Vec<str>, tol: f64) -> u64 needs { std.sys.Fs } fails {
+fn compare(name: str, formula: str, pair: Vec<str>, tol: f64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } { compare_at(name, formula, pair, tol, 0.1, 0.0)? }
 
-fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, minimum: f64) -> u64 needs { std.sys.Fs } fails {
+fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, minimum: f64) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
@@ -23,7 +23,7 @@ fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, min
         saved.push("_${pair[0]}_${pair[1]}")
     }
     if minimum > 0.0 { saved.push("_cutoffs") }
-    let r = deseq2.results.run_with(c, d, alpha, minimum)?
+    let r = deseq2.results.run_with(c, d, alpha, minimum, 0)?
     // R leaves out the header of the gene column.
     let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
     let off: Vec<bool> = Vec.filled<bool>(c.genes.len(), false)
@@ -44,20 +44,20 @@ fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, min
 }
 
 test "several factors and a number match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         // The few genes that are off went through R's `optim`, which stops early.
         assert compare("mixed", "batch + number(age) + condition", [], 0.002)? <= 6
     }
 }
 
 test "custom cutoffs match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compare_at("four", "condition", [], 0.0001, 0.05, 0.5)? == 0
         assert compare_at("mixed", "batch + number(age) + condition", ["low", "ctl"], 0.004, 0.05, 0.5)? <= 12
     }
 }
 
-fn refuses(alpha: f64, minimum: f64) -> bool needs { std.sys.Fs } {
+fn refuses(alpha: f64, minimum: f64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     compare_at("four", "condition", [], 1.0, alpha, minimum) catch {
         deseq2.design.BadDesign { reason } => return reason.contains("must be"),
         _ => return false,
@@ -66,14 +66,14 @@ fn refuses(alpha: f64, minimum: f64) -> bool needs { std.sys.Fs } {
 }
 
 test "impossible cutoffs are refused" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert refuses(0.0, 0.0) && refuses(1.0, 0.0) && refuses(std.f64.NAN, 0.0)
         assert refuses(0.05, -1.0) && refuses(0.05, std.f64.NAN) && refuses(0.05, std.f64.INFINITY)
     }
 }
 
 test "chosen groups match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let formula = "batch + number(age) + condition"
         // Against the reference group, between two others, and with the reference on top.
         // Genes sharing an adjusted p-value with one of the six `optim` genes are off with it.
@@ -106,11 +106,11 @@ test "group choices are checked" {
 }
 
 test "a paired design with 3 spare samples matches R" {
-    provide { std.sys.Host } { assert compare("paired", "pair + condition", [], 1e-6)? == 0 }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert compare("paired", "pair + condition", [], 1e-6)? == 0 }
 }
 
 test "2 and 1 spare samples match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         assert compare("four", "condition", [], 1e-6)? == 0
         assert compare("three", "", [], 1e-6)? == 0
     }

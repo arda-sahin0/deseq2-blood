@@ -50,53 +50,87 @@ fn max_disp(samples: u64) -> f64 { std.f64.max(10.0, samples.to_f64()) }
 
 /// From this size (1 / dispersion) on, the likelihood uses Stirling's series: near-zero dispersions
 /// would otherwise mean subtracting huge, nearly equal numbers, and rounding would mislead the line
-/// search. The grid search keeps the plain formula: there the likelihood can be so flat that rounding
-/// picks the winner, and the plain formula rounds as R's does.
+/// search.
 const LARGE_SIZE: f64 = 20.0
 
 /// `lgamma(z)` minus its leading terms `(z - 1/2) ln z - z + ln(2 pi) / 2`, for large `z`.
+@inline(always)
 fn stirling_rest(z: f64) -> f64 {
     let r: f64 = 1.0 / (z * z)
     (1.0 / 12.0 - r * (1.0 / 360.0 - r * (1.0 / 1260.0 - r / 1680.0))) / z
 }
 
 /// The derivative of `stirling_rest(z) - ln(z) / 2`.
+@inline(always)
 fn stirling_rest_slope(z: f64) -> f64 {
     let r: f64 = 1.0 / (z * z)
     -0.5 / z - r * (1.0 / 12.0 - r * (1.0 / 120.0 - r * (1.0 / 252.0 - r / 240.0)))
 }
 
-/// One count's part of the log likelihood: `lgamma(y + size) - lgamma(size) - y ln(mu + size) -
-/// size ln(1 + mu / size)`.
-fn likelihood_part(y: f64, mu: f64, size: f64, lgamma_size: f64, large_size: f64) -> f64 {
-    if size < large_size {
-        return deseq2.special.lgamma(y + size) - lgamma_size - y * std.f64.ln(mu + size) - size * std.f64.ln(1.0 + mu / size)
-    }
-    let grown: f64 = std.f64.log1p(y / size)
-    (size + y) * (grown - std.f64.log1p(mu / size)) - 0.5 * grown - y + stirling_rest(size + y) - stirling_rest(size)
-}
-
-/// Minus the derivative of `likelihood_part` with respect to `size`.
-fn slope_part(y: f64, mu: f64, size: f64, digamma_size: f64) -> f64 {
+/// The part of the log likelihood that does not depend on the means:
+/// the sum of `lgamma(y + size) - lgamma(size) - y ln(size)`. Overwrites `part`.
+pub fn count_part(y: [f64], size: f64, mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
     if size < LARGE_SIZE {
-        return digamma_size - deseq2.special.digamma(y + size) + std.f64.ln(1.0 + mu / size) + (y - mu) / (mu + size)
+        let lgamma_size: f64 = deseq2.vector.lgamma(size)
+        let ln_size: f64 = deseq2.vector.ln(size)
+        for i in 0..n { part[i] = deseq2.vector.lgamma(y[i] + size) - lgamma_size - y[i] * ln_size }
+    } else {
+        let rest: f64 = stirling_rest(size)
+        for i in 0..n {
+            part[i] = (size + y[i] - 0.5) * deseq2.vector.log1p(y[i] / size) - y[i] + stirling_rest(size + y[i]) - rest
+        }
     }
-    std.f64.log1p(mu / size) - std.f64.log1p(y / size) + (y - mu) / (mu + size) + stirling_rest_slope(size) - stirling_rest_slope(size + y)
+    deseq2.vector.sum(part)
 }
 
-/// Log posterior of the log dispersion: negative binomial likelihood, Cox-Reid adjustment and
-/// optional prior.
-fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, large_size: f64) -> f64 {
-    let alpha: f64 = std.f64.exp(log_alpha)
-    let size: f64 = 1.0 / alpha
-    let lgamma_size: f64 = deseq2.special.lgamma(size)
-    let likelihood: f64 = 0.0
-    for i in 0..y.len() {
-        likelihood = likelihood + likelihood_part(y[i], mu[i], size, lgamma_size, large_size)
+/// Log likelihood of the counts, without the parts that depend on neither the means nor the size.
+fn log_likelihood(y: [f64], mu: [f64], size: f64, mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    if mu.len() < n { n = mu.len() }
+    if size < LARGE_SIZE {
+        let lgamma_size: f64 = deseq2.vector.lgamma(size)
+        let ln_size: f64 = deseq2.vector.ln(size)
+        for i in 0..n {
+            part[i] = deseq2.vector.lgamma(y[i] + size) - lgamma_size - y[i] * ln_size
+                - (y[i] + size) * deseq2.vector.log1p(mu[i] / size)
+        }
+    } else {
+        let rest: f64 = stirling_rest(size)
+        for i in 0..n {
+            let grown: f64 = deseq2.vector.log1p(y[i] / size)
+            part[i] = (size + y[i]) * (grown - deseq2.vector.log1p(mu[i] / size)) - 0.5 * grown - y[i]
+                + stirling_rest(size + y[i]) - rest
+        }
     }
-    let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
-    for m in mu { w.push(1.0 / (1.0 / m + alpha)) }
-    let l = deseq2.design.cholesky(d.weighted(w), d.p)
+    deseq2.vector.sum(part)
+}
+
+/// Minus the derivative of `log_likelihood` with respect to `size`.
+fn log_likelihood_slope(y: [f64], mu: [f64], size: f64, mut part: [f64]) -> f64 {
+    let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
+    if mu.len() < n { n = mu.len() }
+    if size < LARGE_SIZE {
+        let digamma_size: f64 = deseq2.vector.digamma(size)
+        for i in 0..n {
+            part[i] = digamma_size - deseq2.vector.digamma(y[i] + size) + deseq2.vector.log1p(mu[i] / size)
+                + (y[i] - mu[i]) / (mu[i] + size)
+        }
+    } else {
+        let rest: f64 = stirling_rest_slope(size)
+        for i in 0..n {
+            part[i] = deseq2.vector.log1p(mu[i] / size) - deseq2.vector.log1p(y[i] / size)
+                + (y[i] - mu[i]) / (mu[i] + size) + rest - stirling_rest_slope(size + y[i])
+        }
+    }
+    deseq2.vector.sum(part)
+}
+
+/// Adds the Cox-Reid adjustment and the optional prior to a log likelihood. Overwrites `part`.
+fn adjusted(likelihood: f64, log_alpha: f64, alpha: f64, mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, mut part: [f64]) -> f64 {
+    let n: u64 = if mu.len() < part.len() { mu.len() } else { part.len() }
+    for i in 0..n { part[i] = 1.0 / (1.0 / mu[i] + alpha) }
+    let l = deseq2.design.cholesky(d.weighted(part), d.p)
     // The constant part matters: DESeq2 judges progress relative to the size of this value.
     let log_det: f64 = d.log_det
     for j in 0..d.p { log_det = log_det + 2.0 * std.f64.ln(l[j * d.p + j]) }
@@ -108,25 +142,38 @@ fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, p
     result
 }
 
-/// Derivative of `log_posterior` with respect to the log dispersion.
-fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
+/// Log posterior of the log dispersion: negative binomial likelihood, Cox-Reid adjustment and
+/// optional prior.
+fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, mut part: [f64]) -> f64 {
+    let alpha: f64 = std.f64.exp(log_alpha)
+    let likelihood: f64 = log_likelihood(y, mu, 1.0 / alpha, mut part)
+    adjusted(likelihood, log_alpha, alpha, mu, d, prior, mut part)
+}
+
+/// The same by the plain formula, for the grid search: there the likelihood can be so flat that rounding
+/// picks the winner, and the plain formula rounds as R's does.
+fn plain_log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, mut part: [f64]) -> f64 {
     let alpha: f64 = std.f64.exp(log_alpha)
     let size: f64 = 1.0 / alpha
-    let digamma_size: f64 = deseq2.special.digamma(size)
-    let sum: f64 = 0.0
+    let lgamma_size: f64 = deseq2.special.lgamma(size)
+    let likelihood: f64 = 0.0
     for i in 0..y.len() {
-        sum = sum + slope_part(y[i], mu[i], size, digamma_size)
+        likelihood = likelihood + (deseq2.special.lgamma(y[i] + size) - lgamma_size - y[i] * std.f64.ln(mu[i] + size)
+            - size * std.f64.ln(1.0 + mu[i] / size))
     }
+    adjusted(likelihood, log_alpha, alpha, mu, d, prior, mut part)
+}
+
+/// Derivative of `log_posterior` with respect to the log dispersion.
+fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, mut part: [f64]) -> f64 {
+    let alpha: f64 = std.f64.exp(log_alpha)
+    let sum: f64 = log_likelihood_slope(y, mu, 1.0 / alpha, mut part)
     // Derivative of the log determinant: the trace of B^-1 dB.
-    let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
-    let dw: Vec<f64> = Vec.with_capacity<f64>(mu.len())
-    for m in mu {
-        let v: f64 = 1.0 / (1.0 / m + alpha)
-        w.push(v)
-        dw.push(-v * v)
-    }
-    let inverse = deseq2.design.cholesky_inverse(deseq2.design.cholesky(d.weighted(w), d.p), d.p)
-    let change = d.weighted(dw)
+    let n: u64 = if mu.len() < part.len() { mu.len() } else { part.len() }
+    for i in 0..n { part[i] = 1.0 / (1.0 / mu[i] + alpha) }
+    let inverse = deseq2.design.cholesky_inverse(deseq2.design.cholesky(d.weighted(part), d.p), d.p)
+    for i in 0..n { part[i] = -part[i] * part[i] }
+    let change = d.weighted(part)
     let ratio: f64 = 0.0
     for k in 0..inverse.len() { ratio = ratio + inverse[k] * change[k] }
     let result: f64 = (sum / (alpha * alpha) - 0.5 * ratio) * alpha
@@ -136,10 +183,11 @@ fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Des
 
 /// Climbs the log posterior from `start` with DESeq2's Armijo line search.
 fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> Search {
+    let part: Vec<f64> = Vec.filled<f64>(y.len(), 0.0)
     let floor: f64 = std.f64.ln(MIN_DISP / 10.0)
     let a: f64 = start
-    let lp: f64 = log_posterior(a, y, mu, d, prior, LARGE_SIZE)
-    let slope: f64 = log_posterior_slope(a, y, mu, d, prior)
+    let lp: f64 = log_posterior(a, y, mu, d, prior, mut part)
+    let slope: f64 = log_posterior_slope(a, y, mu, d, prior, mut part)
     let first: f64 = lp
     let step: f64 = 1.0
     let iterations: u64 = 0
@@ -150,7 +198,7 @@ fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Optio
         if proposed < -30.0 { step = (-30.0 - a) / slope }
         if proposed > 10.0 { step = (10.0 - a) / slope }
         let next: f64 = a + step * slope
-        let lp_next: f64 = log_posterior(next, y, mu, d, prior, LARGE_SIZE)
+        let lp_next: f64 = log_posterior(next, y, mu, d, prior, mut part)
         if -lp_next <= -lp - step * 0.0001 * (slope * slope) {
             accepted = accepted + 1
             a = next
@@ -159,7 +207,7 @@ fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Optio
             if change < 0.000001 { lp = lp_next; break }
             if a < floor { break }
             lp = lp_next
-            slope = log_posterior_slope(a, y, mu, d, prior)
+            slope = log_posterior_slope(a, y, mu, d, prior, mut part)
             step = std.f64.min(step * 1.1, 1.0)
             if accepted % 5 == 0 { step = step / 2.0 }
         } else {
@@ -174,9 +222,10 @@ fn best_on_grid(lo: f64, hi: f64, y: [f64], mu: [f64], d: deseq2.design.Design, 
     let step: f64 = (hi - lo) / (GRID_POINTS - 1).to_f64()
     let best: f64 = lo
     let best_lp: f64 = std.f64.NEG_INFINITY
+    let part: Vec<f64> = Vec.filled<f64>(y.len(), 0.0)
     for t in 0..GRID_POINTS {
         let a: f64 = lo + t.to_f64() * step
-        let lp: f64 = log_posterior(a, y, mu, d, prior, std.f64.INFINITY)
+        let lp: f64 = plain_log_posterior(a, y, mu, d, prior, mut part)
         if lp > best_lp { best = a; best_lp = lp }
     }
     best
@@ -192,25 +241,45 @@ fn grid_search(y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior
 }
 
 /// Stage 1: one dispersion per gene, using only that gene's counts.
-pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design) -> GeneWise fails { deseq2.design.BadDesign } {
-    let n: u64 = c.samples.len()
-    let inverse_factor: f64 = 0.0
-    for i in 0..n { inverse_factor = inverse_factor + 1.0 / factors[i] }
-    inverse_factor = inverse_factor / n.to_f64()
-    let top: f64 = max_disp(n)
-
+pub fn gene_wise(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, threads: u64) -> GeneWise needs { std.tasks.Tasks } {
     let genes: u64 = c.genes.len()
-    let out: GeneWise = GeneWise {
+    let out: GeneWise = empty_gene_wise(genes, d.n)
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> GeneWise =>
+        gene_wise_of(c, factors, d, deseq2.parallel.start(b), deseq2.parallel.end(b, genes))
+    })
+    for part in parts {
+        for v in part.base_mean { out.base_mean.push(v) }
+        for v in part.all_zero { out.all_zero.push(v) }
+        for v in part.dispersion { out.dispersion.push(v) }
+        for v in part.iterations { out.iterations.push(v) }
+        for v in part.mu { out.mu.push(v) }
+    }
+    out
+}
+
+fn empty_gene_wise(genes: u64, n: u64) -> GeneWise {
+    GeneWise {
         base_mean: Vec.with_capacity<f64>(genes),
         all_zero: Vec.with_capacity<bool>(genes),
         dispersion: Vec.with_capacity<f64>(genes),
         iterations: Vec.with_capacity<u64>(genes),
         mu: Vec.with_capacity<f64>(genes * n),
     }
+}
+
+/// Stage 1 for the genes `from..to`.
+fn gene_wise_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, from: u64, to: u64) -> GeneWise {
+    let n: u64 = c.samples.len()
+    let inverse_factor: f64 = 0.0
+    for i in 0..n { inverse_factor = inverse_factor + 1.0 / factors[i] }
+    inverse_factor = inverse_factor / n.to_f64()
+    let top: f64 = max_disp(n)
+
+    let out: GeneWise = empty_gene_wise(to - from, n)
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
     let normal: Vec<f64> = Vec.filled<f64>(n, 0.0)
     let mu: Vec<f64> = Vec.filled<f64>(n, 0.0)
-    for gene in 0..genes {
+    for gene in from..to {
         let sum: f64 = 0.0
         for i in 0..n {
             y[i] = c.at(gene, i).to_f64()
@@ -406,7 +475,7 @@ pub fn Trend.for_means(t: Trend, w: GeneWise) -> Trend {
 }
 
 /// Stage 3: pulls each gene-wise dispersion toward the trend, except for clear outliers.
-pub fn shrink(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend) -> Final {
+pub fn shrink(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend, threads: u64) -> Final needs { std.tasks.Tasks } {
     let spare: u64 = d.n - d.p
     if spare <= 3 {
         let residuals: Vec<f64> = Vec.new<f64>()
@@ -415,28 +484,49 @@ pub fn shrink(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: 
                 residuals.push(std.f64.ln(w.dispersion[i]) - std.f64.ln(t.fitted[i]))
             }
         }
-        return shrink_with(c, d, w, t, deseq2.small_study.prior_variance(residuals, spare))
+        return shrink_with(c, d, w, t, deseq2.small_study.prior_variance(residuals, spare), threads)
     }
     let expected: f64 = deseq2.special.trigamma(spare.to_f64() / 2.0)
-    shrink_with(c, d, w, t, std.f64.max(t.spread - expected, 0.25))
+    shrink_with(c, d, w, t, std.f64.max(t.spread - expected, 0.25), threads)
 }
 
 /// `shrink` with a prior variance that is already known.
-pub fn shrink_with(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend, prior_variance: f64) -> Final {
-    let n: u64 = c.samples.len()
-    let top: f64 = max_disp(n)
-    let cutoff: f64 = 2.0 * std.f64.sqrt(t.spread)
-
+pub fn shrink_with(
+    c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend, prior_variance: f64, threads: u64,
+) -> Final needs { std.tasks.Tasks } {
     let genes: u64 = c.genes.len()
-    let out: Final = Final {
+    let out: Final = empty_final(genes, prior_variance)
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> Final =>
+        shrink_of(c, d, w, t, prior_variance, deseq2.parallel.start(b), deseq2.parallel.end(b, genes))
+    })
+    for part in parts {
+        for v in part.dispersion { out.dispersion.push(v) }
+        for v in part.iterations { out.iterations.push(v) }
+        for v in part.outlier { out.outlier.push(v) }
+        for v in part.map { out.map.push(v) }
+    }
+    out
+}
+
+fn empty_final(genes: u64, prior_variance: f64) -> Final {
+    Final {
         prior_variance,
         dispersion: Vec.with_capacity<f64>(genes),
         iterations: Vec.with_capacity<u64>(genes),
         outlier: Vec.with_capacity<bool>(genes),
         map: Vec.with_capacity<f64>(genes),
     }
+}
+
+/// Stage 3 for the genes `from..to`.
+fn shrink_of(c: deseq2.counts.Counts, d: deseq2.design.Design, w: GeneWise, t: Trend, prior_variance: f64, from: u64, to: u64) -> Final {
+    let n: u64 = c.samples.len()
+    let top: f64 = max_disp(n)
+    let cutoff: f64 = 2.0 * std.f64.sqrt(t.spread)
+
+    let out: Final = empty_final(to - from, prior_variance)
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
-    for gene in 0..genes {
+    for gene in from..to {
         if w.all_zero[gene] {
             out.dispersion.push(std.f64.NAN)
             out.iterations.push(0)

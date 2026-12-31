@@ -30,6 +30,7 @@
 #'   cell B. In DESeq2 this takes a list contrast that adds the interaction coefficient.
 #' @param between With an interaction, how much the effect differs: `c("cell", "B", "A")` gives the effect
 #'   in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.
+#' @param threads How many processor threads to use: all available ones by default. The results are the same.
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
@@ -46,7 +47,10 @@
 #' @useDynLib deseq2blood, .registration = TRUE
 #' @export
 deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0,
-                   within = NULL, between = NULL) {
+                   within = NULL, between = NULL, threads = NULL) {
+  if (!is.null(threads) && !(is.numeric(threads) && length(threads) == 1L && isTRUE(threads >= 1 && threads == floor(threads)))) {
+    stop("threads must be a whole number of 1 or more")
+  }
   for (cutoff in list(alpha, lfcThreshold)) {
     if (!is.numeric(cutoff) || length(cutoff) != 1L) stop("alpha and lfcThreshold must each be one number")
   }
@@ -62,7 +66,7 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   counts <- check_counts(counts)
   model <- describe(counts, samples, design, contrast, within, between)
   out <- .Call(call_blood, counts, enc2utf8(model$texts), isTRUE(shrink),
-               as.double(alpha), as.double(lfcThreshold))
+               as.double(alpha), as.double(lfcThreshold), as.double(if (is.null(threads)) 0 else threads))
   if (out[[1]] == 2L) stop(out[[2]])
   if (out[[1]] != 1L) stop("the DESeq2 library failed: ", out[[2]])
 

@@ -24,10 +24,11 @@ pub fn main() fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
     deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let shrink: bool = false
         let alpha: f64 = 0.1
         let minimum: f64 = 0.0
+        let threads: u64 = 0
         let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
             group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
         }
@@ -45,6 +46,14 @@ pub fn main() fails {
                     }
                 }
                 if given[at] == "--alpha" { alpha = value } else { minimum = value }
+                at = at + 1
+            } else if given[at] == "--threads" {
+                let value = values_after(given, at, 1) catch { _ => Vec.new<str>() }
+                threads = if value.is_empty() { 0 } else { std.num.parse_u64(value[0]) catch { _ => 0 } }
+                if threads == 0 {
+                    std.sys.Stdio.eprintln("--threads needs a whole number of 1 or more after it")
+                    fail deseq2.design.BadDesign { reason: "--threads needs a whole number of 1 or more after it" }
+                }
                 at = at + 1
             } else if given[at] == "--within" || given[at] == "--between" {
                 let count: u64 = if given[at] == "--within" { 2 } else { 3 }
@@ -86,7 +95,7 @@ pub fn main() fails {
         }
         let out: str = ""
         if args.len() == 1 {
-            let factors = deseq2.size_factors.estimate(counts)?
+            let factors = deseq2.size_factors.estimate(counts, threads)?
             for i in 0..factors.len() { out.push("${counts.samples[i]}\t${factors[i]}\n") }
         } else {
             let formula: str = if args.len() >= 3 { args[2].clone() } else { "" }
@@ -113,7 +122,7 @@ pub fn main() fails {
                     }
                 }
             }
-            let r = deseq2.results.run_with(counts, design, alpha, minimum) catch {
+            let r = deseq2.results.run_with(counts, design, alpha, minimum, threads) catch {
                 deseq2.design.BadDesign { reason } => {
                     std.sys.Stdio.eprintln("design: $reason")
                     fail deseq2.design.BadDesign { reason }
@@ -129,7 +138,7 @@ pub fn main() fails {
                 std.sys.Stdio.eprintln("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
             }
             out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion")
-            let shrunk: Option<deseq2.shrink.Shrunk> = if shrink { .Some(deseq2.shrink.run(counts, design, r)) } else { .None }
+            let shrunk: Option<deseq2.shrink.Shrunk> = if shrink { .Some(deseq2.shrink.run(counts, design, r, threads)) } else { .None }
             if shrunk is .Some(s) {
                 std.sys.Stdio.eprintln("shrinkage prior scale ${s.scale}")
                 out.push("\tshrunkLFC\tshrunkSD")

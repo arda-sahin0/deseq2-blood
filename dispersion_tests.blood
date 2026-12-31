@@ -23,7 +23,7 @@ fn same(got: f64, want: str, tol: f64) -> bool {
     std.f64.abs(got - w) <= tol * std.f64.abs(w)
 }
 
-fn read_input() -> (deseq2.counts.Counts, deseq2.design.Design) needs { std.sys.Fs } fails {
+fn read_input() -> (deseq2.counts.Counts, deseq2.design.Design) needs { std.sys.Fs, std.tasks.Tasks } fails {
     std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.design.BadDesign
 } {
     let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/deseq2_input.tsv")?)?
@@ -32,12 +32,12 @@ fn read_input() -> (deseq2.counts.Counts, deseq2.design.Design) needs { std.sys.
 }
 
 test "every dispersion stage matches R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let (c, g) = read_input()?
-        let factors = deseq2.size_factors.estimate(c)?
-        let own = deseq2.dispersion.gene_wise(c, factors, g)?
+        let factors = deseq2.size_factors.estimate(c, 0)?
+        let own = deseq2.dispersion.gene_wise(c, factors, g, 0)
         let trend = deseq2.dispersion.fit_trend(own)?
-        let last = deseq2.dispersion.shrink(c, g, own, trend)
+        let last = deseq2.dispersion.shrink(c, g, own, trend, 0)
 
         let table = std.sys.Fs.read_text("testdata/deseq2/4_dispersion_final.tsv")?
         let base_mean = column(table, "baseMean")
@@ -70,9 +70,9 @@ test "every dispersion stage matches R" {
 }
 
 test "expected counts match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let (c, g) = read_input()?
-        let own = deseq2.dispersion.gene_wise(c, deseq2.size_factors.estimate(c)?, g)?
+        let own = deseq2.dispersion.gene_wise(c, deseq2.size_factors.estimate(c, 0)?, g, 0)
         let rows = std.sys.Fs.read_text("testdata/deseq2/2_mu.tsv")?.trim().split("\n")
         assert rows.len() == 1001
         for i in 0..1000u64 {
@@ -84,15 +84,17 @@ test "expected counts match R" {
 }
 
 test "designs without enough replicates are refused" {
-    let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t10\t20\t14\t9\ng2\t3\t6\t30\t2\n")?
-    let factors: Vec<f64> = [1.0, 1.0, 1.0, 1.0]
-    let alone: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tw\nb\tx\nc\ty\nd\tz\n", c.samples, "")
-    assert alone.is_none()
-    let pairs = deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
-    let own = deseq2.dispersion.gene_wise(c, factors, pairs)?
-    let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, local: .None, fitted: [0.2, 0.2], spread: 1.0 }
-    let few = deseq2.dispersion.shrink(c, pairs, own, trend)
-    assert few.prior_variance >= 0.25
+    provide { std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t10\t20\t14\t9\ng2\t3\t6\t30\t2\n")?
+        let factors: Vec<f64> = [1.0, 1.0, 1.0, 1.0]
+        let alone: Option<deseq2.design.Design> = try deseq2.design.parse_tsv("sample\tgroup\na\tw\nb\tx\nc\ty\nd\tz\n", c.samples, "")
+        assert alone.is_none()
+        let pairs = deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
+        let own = deseq2.dispersion.gene_wise(c, factors, pairs, 0)
+        let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, local: .None, fitted: [0.2, 0.2], spread: 1.0 }
+        let few = deseq2.dispersion.shrink(c, pairs, own, trend, 0)
+        assert few.prior_variance >= 0.25
+    }
 }
 
 test "sample tables must match the counts" {
@@ -109,11 +111,13 @@ test "sample tables must match the counts" {
 }
 
 test "search progress is judged relative to the full likelihood" {
-    // A gene of the Bottomly study (ReCount project) where the constant part of the Cox-Reid term
-    // decides whether DESeq2 keeps its starting value. The expected value is R's.
-    let c = deseq2.counts.parse_tsv("gene\ts0\ts1\ts2\ts3\ts4\ts5\ts6\ts7\ts8\ts9\ts10\ts11\ts12\ts13\ts14\ts15\ts16\ts17\ts18\ts19\ts20\nENSMUSG00000022076\t87\t267\t140\t338\t132\t300\t183\t208\t123\t94\t60\t53\t55\t39\t144\t132\t92\t57\t99\t67\t116\n")?
-    let factors: Vec<f64> = [0.643929, 1.345354, 0.578484, 1.42953, 0.635512, 1.52395, 0.793338, 1.127189, 1.077228, 0.898447, 0.888634, 1.025515, 0.798729, 0.779562, 1.616193, 0.988189, 1.572016, 0.755782, 1.592216, 0.826407, 1.471514]
-    let d = deseq2.design.parse_tsv("sample\tgroup\ns0\tx\ns1\tx\ns2\tx\ns3\tx\ns4\tx\ns5\tx\ns6\tx\ns7\tx\ns8\tx\ns9\tx\ns10\ty\ns11\ty\ns12\ty\ns13\ty\ns14\ty\ns15\ty\ns16\ty\ns17\ty\ns18\ty\ns19\ty\ns20\ty\n", c.samples, "")?
-    let own = deseq2.dispersion.gene_wise(c, factors, d)?
-    assert same(own.dispersion[0], "0.075660939408860581", 1e-6)
+    provide { std.tasks.PoolTasks } {
+        // A gene of the Bottomly study (ReCount project) where the constant part of the Cox-Reid term
+        // decides whether DESeq2 keeps its starting value. The expected value is R's.
+        let c = deseq2.counts.parse_tsv("gene\ts0\ts1\ts2\ts3\ts4\ts5\ts6\ts7\ts8\ts9\ts10\ts11\ts12\ts13\ts14\ts15\ts16\ts17\ts18\ts19\ts20\nENSMUSG00000022076\t87\t267\t140\t338\t132\t300\t183\t208\t123\t94\t60\t53\t55\t39\t144\t132\t92\t57\t99\t67\t116\n")?
+        let factors: Vec<f64> = [0.643929, 1.345354, 0.578484, 1.42953, 0.635512, 1.52395, 0.793338, 1.127189, 1.077228, 0.898447, 0.888634, 1.025515, 0.798729, 0.779562, 1.616193, 0.988189, 1.572016, 0.755782, 1.592216, 0.826407, 1.471514]
+        let d = deseq2.design.parse_tsv("sample\tgroup\ns0\tx\ns1\tx\ns2\tx\ns3\tx\ns4\tx\ns5\tx\ns6\tx\ns7\tx\ns8\tx\ns9\tx\ns10\ty\ns11\ty\ns12\ty\ns13\ty\ns14\ty\ns15\ty\ns16\ty\ns17\ty\ns18\ty\ns19\ty\ns20\ty\n", c.samples, "")?
+        let own = deseq2.dispersion.gene_wise(c, factors, d, 0)
+        assert same(own.dispersion[0], "0.075660939408860581", 1e-6)
+    }
 }

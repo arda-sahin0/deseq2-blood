@@ -1,0 +1,78 @@
+// Fast mathematics for loops over samples. These functions have no branches, so the compiler can work
+// on four samples at once. They only accept positive, normal numbers; `deseq2.special` takes any.
+namespace deseq2.vector
+
+const HALF_LN_TWO_PI: f64 = 0.9189385332046727
+
+/// Natural logarithm, by the classic method of fdlibm: `x = 2^k m` with `m` near 1.
+@inline(always)
+@overflow(wrap)
+pub fn ln(x: f64) -> f64 {
+    let bits: u64 = std.f64.to_bits(x) + 0x0009_5F61_9980_C433
+    // Placing the exponent in the last bits of 2^52 turns it into a floating point number.
+    let k: f64 = std.f64.from_bits((bits >> 52) | 0x4330_0000_0000_0000) - 4503599627371519.0
+    let m: f64 = std.f64.from_bits((bits & 0x000F_FFFF_FFFF_FFFF) + 0x3FE6_A09E_667F_3BCD)
+    let f: f64 = m - 1.0
+    let s: f64 = f / (2.0 + f)
+    let z: f64 = s * s
+    let r: f64 = z * (0.6666666666666735130 + z * (0.3999999999940941908 + z * (0.2857142874366239149
+        + z * (0.2222219843214978396 + z * (0.1818357216161805012 + z * (0.1531383769920937332 + z * 0.1479819860511658591))))))
+    let h: f64 = 0.5 * f * f
+    k * 0.693147180369123816490 - ((h - (s * (h + r) + k * 0.000000000190821492927058770002)) - f)
+}
+
+/// `ln(1 + x)` for `x >= 0`, also accurate when `x` is tiny.
+@inline(always)
+pub fn log1p(x: f64) -> f64 {
+    let w: f64 = 1.0 + x
+    ln(w) + (x - (w - 1.0)) / w
+}
+
+/// Log of the gamma function, from Stirling's series at `x + 8`.
+@inline(always)
+pub fn lgamma(x: f64) -> f64 {
+    let product: f64 = x * (x + 1.0) * (x + 2.0) * (x + 3.0) * (x + 4.0) * (x + 5.0) * (x + 6.0) * (x + 7.0)
+    let z: f64 = x + 8.0
+    let r: f64 = 1.0 / z
+    let r2: f64 = r * r
+    let tail: f64 = r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 * (1.0 / 1680.0
+        - r2 * (1.0 / 1188.0 - r2 * (691.0 / 360360.0 - r2 / 156.0))))))
+    HALF_LN_TWO_PI + (z - 0.5) * ln(z) - z + tail - ln(product)
+}
+
+/// Derivative of `lgamma`.
+@inline(always)
+pub fn digamma(x: f64) -> f64 {
+    // The sum of 1 / (x + k) for k below 8, as one fraction.
+    let product: f64 = x
+    let slope: f64 = 1.0
+    slope = slope * (x + 1.0) + product
+    product = product * (x + 1.0)
+    slope = slope * (x + 2.0) + product
+    product = product * (x + 2.0)
+    slope = slope * (x + 3.0) + product
+    product = product * (x + 3.0)
+    slope = slope * (x + 4.0) + product
+    product = product * (x + 4.0)
+    slope = slope * (x + 5.0) + product
+    product = product * (x + 5.0)
+    slope = slope * (x + 6.0) + product
+    product = product * (x + 6.0)
+    slope = slope * (x + 7.0) + product
+    product = product * (x + 7.0)
+    let z: f64 = x + 8.0
+    let r: f64 = 1.0 / z
+    let r2: f64 = r * r
+    let tail: f64 = r2 * (1.0 / 12.0 - r2 * (1.0 / 120.0 - r2 * (1.0 / 252.0 - r2 * (1.0 / 240.0
+        - r2 * (1.0 / 132.0 - r2 * (691.0 / 32760.0 - r2 / 12.0))))))
+    ln(z) - 0.5 * r - tail - slope / product
+}
+
+pub fn sum(v: [f64]) -> f64 {
+    let four: simd<f64, 4> = std.simd.f64x4.splat(0.0)
+    let whole: u64 = v.len() / 4
+    for i in 0..whole { four = four + std.simd.f64x4.load_slice(v, 4 * i) }
+    let total: f64 = std.simd.f64x4.reduce_add(four)
+    for i in 4 * whole..v.len() { total = total + v[i] }
+    total
+}

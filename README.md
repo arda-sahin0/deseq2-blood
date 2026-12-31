@@ -19,7 +19,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
 | Fold change shrinkage | Done, close to apeglm 1.28.0 (see "Shrinkage") |
 | Python package | Done, gives exactly the command line's numbers (see [python/](python/README.md)) |
-| R package | Done, same significant genes as DESeq2 on two real studies (see [r/](r/README.md)) |
+| R package | Done, same significant genes as DESeq2 on seven real studies (see [r/](r/README.md)) |
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
@@ -132,8 +132,7 @@ even where outliers were replaced.
 
 ## Limits
 
-- No observation weights, and at least one more sample than
-  coefficients.
+- No observation weights, and at least one more sample than coefficients.
 - With 1 to 3 more samples than coefficients, DESeq2 compares the data with random numbers from a fixed
   seed. `small_study_tables.blood` holds those exact simulations, made with R 4.5.2.
 - The dispersion trend cannot be chosen (`fitType`). Where the usual curve `asympt + extra / mean` does not
@@ -161,47 +160,53 @@ even where outliers were replaced.
 
 ## Speed
 
-Simulated data, 20,000 genes, two equal groups, one core each, on an AMD Ryzen 7 6800H in WSL.
-Median of 3 runs (6 and 24 samples), mean of 2 (100) or a single run (400).
+Simulated data, 20,000 genes, two equal groups, on an AMD Ryzen 7 6800H (8 cores) in WSL. Mean of 2 runs,
+or a single run for 400 samples. Blood's times are for the whole program. R's leave out loading DESeq2
+(8 s) and reading the files (up to 5 s).
 
-| Samples | Blood, whole program | R, analysis only | R, whole script | Peak memory, Blood / R |
-|---|---|---|---|---|
-| 6 | 0.7 s | 19.1 s | 33.2 s | 10 / 767 MB |
-| 24 | 1.4 s | 15.5 s | 26.7 s | 26 / 803 MB |
-| 100 | 5.8 s | 28.0 s | 39.1 s | 94 / 1,035 MB |
-| 400 | 22.0 s | 81.7 s | 94.3 s | 398 / 2,035 MB |
+| Samples | Blood, 1 core | R, 1 core | Blood, 8 threads | R, 8 processes | Peak memory on 1 core, Blood / R |
+|---|---|---|---|---|---|
+| 6 | 0.6 s | 13.0 s | 0.2 s | 13.1 s | 13 / 752 MB |
+| 24 | 1.0 s | 15.4 s | 0.4 s | 12.6 s | 29 / 799 MB |
+| 100 | 2.8 s | 32.1 s | 0.7 s | 18.5 s | 113 / 1,034 MB |
+| 400 | 11.3 s | 92.0 s | 2.4 s | 51.1 s | 373 / 2,036 MB |
 
-Times on this laptop varied by up to about 1.6 times between sessions for both programs, so trust the
-rough ratios more than the seconds: R's analysis took about 27, 11, 5 and 4 times as long.
+So on one core R's analysis took 8 to 23 times as long, and with 8 cores each 21 to 67 times. "8 processes"
+is DESeq2's own `parallel = TRUE`; R's memory there is only that of its largest process, so it is not shown.
+The significant genes were the same at every size. Times on this laptop vary between sessions, so trust the
+ratios more than the seconds.
 
-"Whole script" includes 7 to 17 s for R to load DESeq2. The advantage shrinks as samples are added,
-because both use the same algorithm and R's fixed overhead matters less. DESeq2 can also use several
-cores (`parallel = TRUE`), which was not tested; this port cannot. The significant genes were the
-same in both programs at every size.
+The program uses all available processors unless told otherwise with `--threads N`. The results are the same,
+to the last digit, for any number of threads.
+
+Most of the speed comes from `vector.blood` (logarithms and gamma functions for four samples at a time) and
+from sharing work between samples with the same factors. Designs with a measurement, such as age, gain less.
+The Python and R packages are built for any x86-64 processor, which made them about 15% slower than a build
+for recent ones.
 
 To repeat it in Ubuntu, build with `blood build deseq2.main.main --opt 3 -o deseq2`, make inputs with
-`bench/make_input.py`, then run `bench/run.py`.
+`bench/make_input.py`, then run `bench/run.py --cores 8`.
 
 ## Real data
 
-| Study | Samples | Design | Significant genes (R and Blood) | Blood | R, analysis only |
+| Study | Samples | Design | Significant genes (R and Blood) | Blood, 1 core / all | R, analysis only |
 |---|---|---|---|---|---|
-| Bottomly, mouse brain, two strains | 10 and 11 | condition | 1,702, same list | 1.0 s | 14.9 s |
-| | | batch + condition | 2,472, same list | 1.7 s | 16.1 s |
-| airway, human cells, dexamethasone | 4 and 4 | condition | 3,384, same list | 1.3 s | 18.3 s |
-| | | batch + condition | 4,819, same list | 2.2 s | 17.8 s |
-| Hammer, rat nerve injury | 4 and 4 | batch + condition | 8,722, same list | 1.7 s | 9.7 s |
-| | | batch * condition | 27, same list | 1.4 s | 9.6 s |
-| Gilad, human liver, women and men | 3 and 3 | condition | 4, same list | 0.6 s | 7.6 s |
-| Sultan, two human cell lines | 2 and 2 | condition | 2,840, same list | 0.4 s | 5.3 s |
-| Cheung, human blood cells, women and men | 17 and 24 | condition | 24, same list | 3.3 s | 21.5 s |
-| Montgomery and Pickrell, two populations | 60 and 69 | condition | 5,621, same list | 8.3 s | 39.3 s |
+| Bottomly, mouse brain, two strains | 10 and 11 | condition | 1,702, same list | 0.6 / 0.2 s | 14.9 s |
+| | | batch + condition | 2,472, same list | 0.9 / 0.2 s | 16.1 s |
+| airway, human cells, dexamethasone | 4 and 4 | condition | 3,384, same list | 0.9 / 0.2 s | 18.3 s |
+| | | batch + condition | 4,819, same list | 1.9 / 0.3 s | 17.8 s |
+| Hammer, rat nerve injury | 4 and 4 | batch + condition | 8,722, same list | 0.8 / 0.2 s | 9.7 s |
+| | | batch * condition | 27, same list | 0.8 / 0.2 s | 9.6 s |
+| Gilad, human liver, women and men | 3 and 3 | condition | 4, same list | 0.3 / 0.2 s | 7.6 s |
+| Sultan, two human cell lines | 2 and 2 | condition | 2,840, same list | 0.2 / 0.1 s | 5.3 s |
+| Cheung, human blood cells, women and men | 17 and 24 | condition | 24, same list | 1.0 / 0.5 s | 21.5 s |
+| Montgomery and Pickrell, two populations | 60 and 69 | condition | 5,621, same list | 2.6 / 0.8 s | 39.3 s |
 
 Bottomly has 36,536 genes and airway 64,102. "Batch" is the experiment number in Bottomly and the
 cell line in airway, and the time point in Hammer. The last five studies have 29,516 to 52,580 genes.
 The same p-values were missing in every study, and only one, in Hammer, was off by more than 0.1% (0.26%).
-Times for the first two studies are the mean of 2 runs. The others were timed once, from R, with several
-programs running, so they are rougher.
+Blood's times are the median of 3 runs of the whole program. R's are the mean of 2 runs on one core for the
+first two studies; the others were timed once with several programs running, so they are rougher.
 
 In Montgomery and Pickrell the two populations come from two different labs, so population and lab
 cannot be told apart there. It is used here only to compare the programs.

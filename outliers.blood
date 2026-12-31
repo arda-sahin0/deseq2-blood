@@ -54,11 +54,21 @@ fn robust_variance(normal: Vec<f64>, d: deseq2.design.Design, size: Vec<u64>) ->
 }
 
 /// Cook's distance of every count, one row per gene, one column per sample.
-pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit) -> Vec<f64> {
+pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit, threads: u64) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.with_capacity<f64>(f.mu.len())
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(c.genes.len()), deseq2.parallel.workers(threads), { (b: u64) -> Vec<f64> =>
+        cooks_of(c, factors, d, f, deseq2.parallel.start(b), deseq2.parallel.end(b, c.genes.len()))
+    })
+    for part in parts { for v in part { out.push(v) } }
+    out
+}
+
+/// The distances for the genes `from..to`.
+fn cooks_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit, from: u64, to: u64) -> Vec<f64> {
     let n: u64 = c.samples.len()
     let size = cell_sizes(d)
-    let out: Vec<f64> = Vec.with_capacity<f64>(f.mu.len())
-    for gene in 0..c.genes.len() {
+    let out: Vec<f64> = Vec.with_capacity<f64>((to - from) * n)
+    for gene in from..to {
         let normal: Vec<f64> = Vec.with_capacity<f64>(n)
         let sum: f64 = 0.0
         for i in 0..n {

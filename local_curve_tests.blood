@@ -2,7 +2,7 @@
 // for studies where DESeq2 1.46.0 falls back to it. These tests read files, so they need native test runs.
 namespace deseq2.local_curve_checks
 
-fn numbers(path: str, name: str) -> Vec<f64> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn numbers(path: str, name: str) -> Vec<f64> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
     let out: Vec<f64> = Vec.new<f64>()
     for v in deseq2.dispersion_checks.column(std.sys.Fs.read_text(path)?, name) { out.push(std.num.parse_f64(v)?) }
     out
@@ -11,7 +11,7 @@ fn numbers(path: str, name: str) -> Vec<f64> needs { std.sys.Fs } fails { std.sy
 fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol * std.f64.max(1.0, std.f64.abs(b)) }
 
 test "the local regression matches locfit, also beyond the points" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let curve = deseq2.dispersion.local_trend(
             numbers("testdata/designs/few_points.tsv", "mean")?, numbers("testdata/designs/few_points.tsv", "dispersion")?)
         let at = numbers("testdata/designs/few_curve.tsv", "mean")?
@@ -22,7 +22,7 @@ test "the local regression matches locfit, also beyond the points" {
 }
 
 test "results with the fallback trend match R" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         // `hump` replaces outliers, so it also uses the curve for refitted genes. Its gene g867 needs
         // the accurate likelihood in `search`: with rounding errors, 679 dispersions came out wrong.
         assert deseq2.design_checks.compare("hump", "condition", [], 1e-6)? == 0
@@ -32,7 +32,7 @@ test "results with the fallback trend match R" {
 }
 
 test "the fallback is reported, and used only where needed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let names: Vec<str> = ["few", "four"]
         for name in names {
             let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
@@ -62,7 +62,7 @@ test "a quadratic is reproduced exactly, and degenerate points do no harm" {
 }
 
 test "counts without extra variation are refused" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t50\t50\t50\t50\ng2\t90\t90\t90\t90\ng3\t7\t7\t7\t7\n")?
         let d = deseq2.design.parse_tsv("sample\tcondition\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
         deseq2.results.run(c, d) catch {
