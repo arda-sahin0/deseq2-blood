@@ -1,5 +1,5 @@
 // Dispersion estimation, ported from DESeq2 1.46.0 (LGPL >= 3): estimateDispersionsGeneEst,
-// estimateDispersionsFit (parametric), estimateDispersionsMAP and fitDisp / fitDispGrid.
+// estimateDispersionsFit (parametric, or local where that fails), estimateDispersionsMAP and fitDisp / fitDispGrid.
 // Without observation weights.
 namespace deseq2.dispersion
 
@@ -7,8 +7,7 @@ const MIN_DISP: f64 = 0.00000001
 const MAX_ITER: u64 = 100
 const GRID_POINTS: u64 = 20
 
-/// The trend `asympt + extra / mean` does not describe the data. DESeq2 would switch to a local
-/// regression here, which this port does not have.
+/// Every gene-wise dispersion is close to zero, so there is no trend to fit. DESeq2 stops here too.
 pub struct TrendNotCaptured {}
 
 /// Normal prior on the log dispersion.
@@ -27,8 +26,16 @@ pub struct GeneWise {
     mu: Vec<f64>,
 }
 
-/// Stage 2. `spread` is the robust variance of the log residuals around the trend.
-pub struct Trend { asympt: f64, extra: f64, fitted: Vec<f64>, spread: f64 }
+/// The curve `asympt + extra / mean` does not describe the data.
+struct NotParametric {}
+
+/// Stage 2: `asympt + extra / mean`, or where that does not describe the data, a local regression
+/// `local` of log dispersion on log mean. `spread` is the robust variance of the log residuals.
+pub struct Trend { asympt: f64, extra: f64, local: Option<deseq2.local_curve.Curve>, fitted: Vec<f64>, spread: f64 }
+
+fn Trend.at(t: Trend, mean: f64) -> f64 {
+    if t.local is .Some(curve) { std.f64.exp(curve.at(std.f64.ln(mean))) } else { t.asympt + t.extra / mean }
+}
 
 /// Stage 3. `dispersion` is the final value: `map`, or the gene-wise one for outliers.
 pub struct Final {
@@ -41,16 +48,51 @@ pub struct Final {
 
 fn max_disp(samples: u64) -> f64 { std.f64.max(10.0, samples.to_f64()) }
 
+/// From this size (1 / dispersion) on, the likelihood uses Stirling's series: near-zero dispersions
+/// would otherwise mean subtracting huge, nearly equal numbers, and rounding would mislead the line
+/// search. The grid search keeps the plain formula: there the likelihood can be so flat that rounding
+/// picks the winner, and the plain formula rounds as R's does.
+const LARGE_SIZE: f64 = 20.0
+
+/// `lgamma(z)` minus its leading terms `(z - 1/2) ln z - z + ln(2 pi) / 2`, for large `z`.
+fn stirling_rest(z: f64) -> f64 {
+    let r: f64 = 1.0 / (z * z)
+    (1.0 / 12.0 - r * (1.0 / 360.0 - r * (1.0 / 1260.0 - r / 1680.0))) / z
+}
+
+/// The derivative of `stirling_rest(z) - ln(z) / 2`.
+fn stirling_rest_slope(z: f64) -> f64 {
+    let r: f64 = 1.0 / (z * z)
+    -0.5 / z - r * (1.0 / 12.0 - r * (1.0 / 120.0 - r * (1.0 / 252.0 - r / 240.0)))
+}
+
+/// One count's part of the log likelihood: `lgamma(y + size) - lgamma(size) - y ln(mu + size) -
+/// size ln(1 + mu / size)`.
+fn likelihood_part(y: f64, mu: f64, size: f64, lgamma_size: f64, large_size: f64) -> f64 {
+    if size < large_size {
+        return deseq2.special.lgamma(y + size) - lgamma_size - y * std.f64.ln(mu + size) - size * std.f64.ln(1.0 + mu / size)
+    }
+    let grown: f64 = std.f64.log1p(y / size)
+    (size + y) * (grown - std.f64.log1p(mu / size)) - 0.5 * grown - y + stirling_rest(size + y) - stirling_rest(size)
+}
+
+/// Minus the derivative of `likelihood_part` with respect to `size`.
+fn slope_part(y: f64, mu: f64, size: f64, digamma_size: f64) -> f64 {
+    if size < LARGE_SIZE {
+        return digamma_size - deseq2.special.digamma(y + size) + std.f64.ln(1.0 + mu / size) + (y - mu) / (mu + size)
+    }
+    std.f64.log1p(mu / size) - std.f64.log1p(y / size) + (y - mu) / (mu + size) + stirling_rest_slope(size) - stirling_rest_slope(size + y)
+}
+
 /// Log posterior of the log dispersion: negative binomial likelihood, Cox-Reid adjustment and
 /// optional prior.
-fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> f64 {
+fn log_posterior(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>, large_size: f64) -> f64 {
     let alpha: f64 = std.f64.exp(log_alpha)
     let size: f64 = 1.0 / alpha
     let lgamma_size: f64 = deseq2.special.lgamma(size)
     let likelihood: f64 = 0.0
     for i in 0..y.len() {
-        likelihood = likelihood + (deseq2.special.lgamma(y[i] + size) - lgamma_size
-            - y[i] * std.f64.ln(mu[i] + size) - size * std.f64.ln(1.0 + mu[i] * alpha))
+        likelihood = likelihood + likelihood_part(y[i], mu[i], size, lgamma_size, large_size)
     }
     let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
     for m in mu { w.push(1.0 / (1.0 / m + alpha)) }
@@ -73,9 +115,7 @@ fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Des
     let digamma_size: f64 = deseq2.special.digamma(size)
     let sum: f64 = 0.0
     for i in 0..y.len() {
-        let ma: f64 = mu[i] * alpha
-        sum = sum + (digamma_size + std.f64.ln(1.0 + ma) - ma / (1.0 + ma)
-            - deseq2.special.digamma(y[i] + size) + y[i] / (mu[i] + size))
+        sum = sum + slope_part(y[i], mu[i], size, digamma_size)
     }
     // Derivative of the log determinant: the trace of B^-1 dB.
     let w: Vec<f64> = Vec.with_capacity<f64>(mu.len())
@@ -98,7 +138,7 @@ fn log_posterior_slope(log_alpha: f64, y: [f64], mu: [f64], d: deseq2.design.Des
 fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Option<Prior>) -> Search {
     let floor: f64 = std.f64.ln(MIN_DISP / 10.0)
     let a: f64 = start
-    let lp: f64 = log_posterior(a, y, mu, d, prior)
+    let lp: f64 = log_posterior(a, y, mu, d, prior, LARGE_SIZE)
     let slope: f64 = log_posterior_slope(a, y, mu, d, prior)
     let first: f64 = lp
     let step: f64 = 1.0
@@ -110,7 +150,7 @@ fn search(start: f64, y: [f64], mu: [f64], d: deseq2.design.Design, prior: Optio
         if proposed < -30.0 { step = (-30.0 - a) / slope }
         if proposed > 10.0 { step = (10.0 - a) / slope }
         let next: f64 = a + step * slope
-        let lp_next: f64 = log_posterior(next, y, mu, d, prior)
+        let lp_next: f64 = log_posterior(next, y, mu, d, prior, LARGE_SIZE)
         if -lp_next <= -lp - step * 0.0001 * (slope * slope) {
             accepted = accepted + 1
             a = next
@@ -136,7 +176,7 @@ fn best_on_grid(lo: f64, hi: f64, y: [f64], mu: [f64], d: deseq2.design.Design, 
     let best_lp: f64 = std.f64.NEG_INFINITY
     for t in 0..GRID_POINTS {
         let a: f64 = lo + t.to_f64() * step
-        let lp: f64 = log_posterior(a, y, mu, d, prior)
+        let lp: f64 = log_posterior(a, y, mu, d, prior, std.f64.INFINITY)
         if lp > best_lp { best = a; best_lp = lp }
     }
     best
@@ -282,7 +322,7 @@ fn gamma_fit(x: [f64], y: [f64], a0: f64, b0: f64) -> (f64, f64, bool) {
 }
 
 /// Coefficients of the trend `asympt + extra / mean` through the gene-wise dispersions.
-fn trend_coefficients(means: [f64], disps: [f64]) -> (f64, f64) fails { TrendNotCaptured } {
+fn trend_coefficients(means: [f64], disps: [f64]) -> (f64, f64) fails { NotParametric } {
     let a: f64 = 0.1
     let b: f64 = 1.0
     for round in 0..11 {
@@ -295,16 +335,27 @@ fn trend_coefficients(means: [f64], disps: [f64]) -> (f64, f64) fails { TrendNot
                 y.push(disps[i])
             }
         }
-        if x.is_empty() { fail TrendNotCaptured {} }
+        if x.is_empty() { fail NotParametric {} }
         let (a_new, b_new, converged): (f64, f64, bool) = gamma_fit(x, y, a, b)
-        if !(a_new > 0.0 && b_new > 0.0) { fail TrendNotCaptured {} }
+        if !(a_new > 0.0 && b_new > 0.0) { fail NotParametric {} }
         let da: f64 = std.f64.ln(a_new / a)
         let db: f64 = std.f64.ln(b_new / b)
         a = a_new
         b = b_new
         if da * da + db * db < 0.000001 && converged { return (a, b) }
     }
-    fail TrendNotCaptured {}
+    fail NotParametric {}
+}
+
+/// DESeq2's `localDispersionFit`: genes count in proportion to their mean.
+pub fn local_trend(means: [f64], disps: [f64]) -> deseq2.local_curve.Curve {
+    let x: Vec<f64> = Vec.with_capacity<f64>(means.len())
+    let y: Vec<f64> = Vec.with_capacity<f64>(means.len())
+    for i in 0..means.len() {
+        x.push(std.f64.ln(means[i]))
+        y.push(std.f64.ln(disps[i]))
+    }
+    deseq2.local_curve.fit(x, y, means)
 }
 
 /// Stage 2: the trend of dispersion against mean expression.
@@ -317,11 +368,20 @@ pub fn fit_trend(w: GeneWise) -> Trend fails { TrendNotCaptured } {
             disps.push(w.dispersion[i])
         }
     }
-    let (asympt, extra): (f64, f64) = trend_coefficients(means, disps)?
+    if means.is_empty() { fail TrendNotCaptured {} }
+    let parametric: bool = true
+    let (asympt, extra): (f64, f64) = trend_coefficients(means, disps) catch {
+        NotParametric => {
+            parametric = false
+            (std.f64.NAN, std.f64.NAN)
+        }
+    }
+    let local: Option<deseq2.local_curve.Curve> = if parametric { .None } else { .Some(local_trend(means, disps)) }
+    let t: Trend = Trend { asympt, extra, local, fitted: Vec.new<f64>(), spread: 0.0 }
     let fitted: Vec<f64> = Vec.with_capacity<f64>(w.dispersion.len())
     let residuals: Vec<f64> = Vec.new<f64>()
     for i in 0..w.dispersion.len() {
-        let f: f64 = if w.all_zero[i] { std.f64.NAN } else { asympt + extra / w.base_mean[i] }
+        let f: f64 = if w.all_zero[i] { std.f64.NAN } else { t.at(w.base_mean[i]) }
         fitted.push(f)
         if w.dispersion[i] >= 100.0 * MIN_DISP {
             residuals.push(std.f64.ln(w.dispersion[i]) - std.f64.ln(f))
@@ -331,16 +391,18 @@ pub fn fit_trend(w: GeneWise) -> Trend fails { TrendNotCaptured } {
     let distances: Vec<f64> = Vec.with_capacity<f64>(residuals.len())
     for r in residuals { distances.push(std.f64.abs(r - center)) }
     let mad: f64 = 1.4826 * deseq2.size_factors.median(move distances)
-    Trend { asympt, extra, fitted, spread: mad * mad }
+    t.fitted = move fitted
+    t.spread = mad * mad
+    t
 }
 
 /// The same trend, evaluated for another set of genes.
 pub fn Trend.for_means(t: Trend, w: GeneWise) -> Trend {
     let fitted: Vec<f64> = Vec.with_capacity<f64>(w.base_mean.len())
     for i in 0..w.base_mean.len() {
-        fitted.push(if w.all_zero[i] { std.f64.NAN } else { t.asympt + t.extra / w.base_mean[i] })
+        fitted.push(if w.all_zero[i] { std.f64.NAN } else { t.at(w.base_mean[i]) })
     }
-    Trend { asympt: t.asympt, extra: t.extra, fitted, spread: t.spread }
+    Trend { asympt: t.asympt, extra: t.extra, local: t.local.clone(), fitted, spread: t.spread }
 }
 
 /// Stage 3: pulls each gene-wise dispersion toward the trend, except for clear outliers.

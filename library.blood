@@ -15,7 +15,8 @@ fn text(b: [u8]) -> str fails { Refused } {
 /// lines are in the order of the count columns. `group` and `reference` may both be empty.
 /// `alpha` and `minimum` are the cutoffs of `results.run_with`; DESeq2's defaults are 0.1 and 0.
 /// Fills `table` gene by gene (NaN where R has NA), `factors` with the size factors and `info` with
-/// the number of refitted genes, the mean count filter and the prior scale. Returns what was compared.
+/// the number of refitted genes, the mean count filter, the prior scale, and 1 if the dispersion trend
+/// is a local regression instead of the usual curve. Returns what was compared.
 fn analyse(
     counts: [u64], samples: [u8], formula: [u8], group: [u8], reference: [u8], shrink: bool, alpha: f64, minimum: f64,
     mut table: [f64], mut factors: [f64], mut info: [f64],
@@ -25,7 +26,7 @@ fn analyse(
     let lines = sample_text.lines()
     for i in 1..lines.len() { if !lines[i].is_empty() { names.push(lines[i].split("\t")[0].clone()) } }
     let n: u64 = names.len()
-    if n == 0 || n != factors.len() || counts.len() % n != 0 || info.len() != 3 { fail Refused { reason: "array sizes do not fit together" } }
+    if n == 0 || n != factors.len() || counts.len() % n != 0 || info.len() != 4 { fail Refused { reason: "array sizes do not fit together" } }
     let genes: u64 = counts.len() / n
     if genes == 0 { fail Refused { reason: "no genes" } }
     if table.len() != genes * COLUMNS { fail Refused { reason: "array sizes do not fit together" } }
@@ -47,12 +48,13 @@ fn analyse(
     let r = deseq2.results.run_with(c, d, alpha, minimum) catch {
         deseq2.design.BadDesign { reason } => fail Refused { reason },
         deseq2.size_factors.NoUsableGenes => fail Refused { reason: "every gene has a sample without reads, so the samples cannot be normalised" },
-        deseq2.dispersion.TrendNotCaptured => fail Refused { reason: "the standard dispersion trend does not fit these data; R's DESeq2 would switch to a local fit, which is not supported" },
+        deseq2.dispersion.TrendNotCaptured => fail Refused { reason: "the counts vary no more than chance alone would explain, so there is no dispersion trend to fit" },
     }
     let columns: Vec<Vec<f64>> = [r.base_mean.clone(), r.log2_fold_change.clone(), r.se.clone(), r.stat.clone(), r.pvalue.clone(), r.padj.clone(), r.dispersion.clone()]
     info[0] = r.refitted.to_f64()
     info[1] = r.threshold
     info[2] = std.f64.NAN
+    info[3] = if r.local_trend { 1.0 } else { 0.0 }
     if shrink {
         let s = deseq2.shrink.run(c, d, r)
         info[2] = s.scale

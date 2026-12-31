@@ -45,6 +45,21 @@ test_that("results match those saved from DESeq2", {
               saved("mixed_low_ctl"), 0.004)
 })
 
+test_that("the fallback trend works as in DESeq2", {
+  for (name in c("hump", "few")) {
+    s <- load_study(name)
+    expect_message(got <- deseq2(s$counts, s$samples, ~ condition), "local regression")
+    expect_same(got, read.delim(file.path(data, paste0(name, "_r.tsv"))), 1e-6)
+    expect_identical(attr(got, "dispersionTrend"), "local")
+  }
+  s <- load_study("four")
+  expect_no_message(got <- deseq2(s$counts, s$samples, ~ condition))
+  expect_identical(attr(got, "dispersionTrend"), "parametric")
+  flat <- matrix(50L, 5, 4, dimnames = list(paste0("g", 1:5), letters[1:4]))
+  expect_error(deseq2(flat, data.frame(condition = factor(c("x", "x", "y", "y")), row.names = letters[1:4]), ~ condition),
+               "no more than chance")
+})
+
 test_that("factor levels and contrasts work as in DESeq2", {
   s <- load_study("four")
   # Four groups, their order set by the levels and not by the samples.

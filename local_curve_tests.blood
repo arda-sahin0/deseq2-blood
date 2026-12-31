@@ -1,0 +1,74 @@
+// Checks the local regression against locfit's results saved in testdata/designs/, and complete results
+// for studies where DESeq2 1.46.0 falls back to it. These tests read files, so they need native test runs.
+namespace deseq2.local_curve_checks
+
+fn numbers(path: str, name: str) -> Vec<f64> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<f64> = Vec.new<f64>()
+    for v in deseq2.dispersion_checks.column(std.sys.Fs.read_text(path)?, name) { out.push(std.num.parse_f64(v)?) }
+    out
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol * std.f64.max(1.0, std.f64.abs(b)) }
+
+test "the local regression matches locfit, also beyond the points" {
+    provide { std.sys.Host } {
+        let curve = deseq2.dispersion.local_trend(
+            numbers("testdata/designs/few_points.tsv", "mean")?, numbers("testdata/designs/few_points.tsv", "dispersion")?)
+        let at = numbers("testdata/designs/few_curve.tsv", "mean")?
+        let want = numbers("testdata/designs/few_curve.tsv", "dispersion")?
+        assert at.len() == 60 && want.len() == 60
+        for i in 0..60u64 { assert near(std.f64.exp(curve.at(std.f64.ln(at[i]))) / want[i], 1.0, 1e-7) }
+    }
+}
+
+test "results with the fallback trend match R" {
+    provide { std.sys.Host } {
+        // `hump` replaces outliers, so it also uses the curve for refitted genes. Its gene g867 needs
+        // the accurate likelihood in `search`: with rounding errors, 679 dispersions came out wrong.
+        assert deseq2.design_checks.compare("hump", "condition", [], 1e-6)? == 0
+        assert deseq2.design_checks.compare("few", "condition", [], 1e-6)? == 0
+        assert deseq2.design_checks.compare("short", "condition", [], 1e-6)? == 0
+    }
+}
+
+test "the fallback is reported, and used only where needed" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = ["few", "four"]
+        for name in names {
+            let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/$name.tsv")?)?
+            let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/${name}_samples.tsv")?, c.samples, "condition")?
+            assert deseq2.results.run(c, d)?.local_trend == (name == "few")
+        }
+    }
+}
+
+test "a quadratic is reproduced exactly, and degenerate points do no harm" {
+    let x: Vec<f64> = Vec.new<f64>()
+    let y: Vec<f64> = Vec.new<f64>()
+    let w: Vec<f64> = Vec.new<f64>()
+    for i in 0..30u64 {
+        let v: f64 = i.to_f64() / 5.0
+        x.push(v)
+        y.push(2.0 - v + 0.5 * v * v)
+        w.push(1.0 + v)
+    }
+    let c = deseq2.local_curve.fit(x, y, w)
+    for v in [-1.0f64, 0.0, 1.23, 5.8, 9.0] { assert near(c.at(v), 2.0 - v + 0.5 * v * v, 1e-9) }
+    // One point, equal points, and two different points.
+    assert near(deseq2.local_curve.fit([3.0], [4.0], [1.0]).at(7.0), 4.0, 1e-12)
+    assert near(deseq2.local_curve.fit([3.0, 3.0], [4.0, 6.0], [1.0, 3.0]).at(3.0), 5.5, 1e-12)
+    let two = deseq2.local_curve.fit([1.0, 2.0], [1.0, 3.0], [1.0, 1.0])
+    assert near(two.at(1.0), 1.0, 1e-9) && near(two.at(2.0), 3.0, 1e-9) && near(two.at(1.5), 2.0, 1e-9)
+}
+
+test "counts without extra variation are refused" {
+    provide { std.sys.Host } {
+        let c = deseq2.counts.parse_tsv("gene\ta\tb\tc\td\ng1\t50\t50\t50\t50\ng2\t90\t90\t90\t90\ng3\t7\t7\t7\t7\n")?
+        let d = deseq2.design.parse_tsv("sample\tcondition\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
+        deseq2.results.run(c, d) catch {
+            deseq2.dispersion.TrendNotCaptured => { return },
+            _ => ?,
+        }
+        assert false
+    }
+}

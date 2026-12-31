@@ -26,7 +26,9 @@ results.sort_values("padj").head(20)
 - **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
 
 The result has the columns of `results(DESeq(dds))` in R, plus `dispersion`. NaN marks values DESeq2
-leaves out on purpose. `results.attrs["size_factors"]` holds the size factors.
+leaves out on purpose. `results.attrs["size_factors"]` holds the size factors, and
+`results.attrs["dispersion_trend"]` says `"local"` where DESeq2's usual dispersion curve did not fit and a
+local regression took its place, as in DESeq2.
 
 ## Requirements
 

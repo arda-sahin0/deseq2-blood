@@ -25,7 +25,7 @@
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
-#'   `meanCountFilter`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
+#'   `meanCountFilter`, `dispersionTrend`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
 #' @examples
 #' set.seed(1)
 #' mean <- 2^rnorm(1000, 6, 2)
@@ -73,6 +73,9 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   attr(result, "sizeFactors") <- factors
   attr(result, "genesRefitted") <- as.integer(out[[5]][1])
   attr(result, "meanCountFilter") <- out[[5]][2]
+  local <- out[[5]][4] == 1
+  if (local) message("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
+  attr(result, "dispersionTrend") <- if (local) "local" else "parametric"
   attr(result, "alpha") <- alpha
   attr(result, "lfcThreshold") <- lfcThreshold
   if (isTRUE(shrink)) attr(result, "priorScale") <- out[[5]][3]

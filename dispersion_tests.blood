@@ -90,7 +90,7 @@ test "designs without enough replicates are refused" {
     assert alone.is_none()
     let pairs = deseq2.design.parse_tsv("sample\tgroup\na\tx\nb\tx\nc\ty\nd\ty\n", c.samples, "")?
     let own = deseq2.dispersion.gene_wise(c, factors, pairs)?
-    let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, fitted: [0.2, 0.2], spread: 1.0 }
+    let trend = deseq2.dispersion.Trend { asympt: 0.1, extra: 1.0, local: .None, fitted: [0.2, 0.2], spread: 1.0 }
     let few = deseq2.dispersion.shrink(c, pairs, own, trend)
     assert few.prior_variance >= 0.25
 }

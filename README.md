@@ -108,9 +108,16 @@ even where outliers were replaced.
   coefficients.
 - With 1 to 3 more samples than coefficients, DESeq2 compares the data with random numbers from a fixed
   seed. `small_study_tables.blood` holds those exact simulations, made with R 4.5.2.
-- Parametric trend only. Where DESeq2 would fall back to a local regression, this stops with an error.
+- The dispersion trend cannot be chosen (`fitType`). Where the usual curve `asympt + extra / mean` does not
+  fit, a local regression takes its place and a note says so, as in DESeq2. `local_curve.blood` was written
+  from the published method (Loader 1999, "Local Regression and Likelihood"), not from the code of the R
+  package locfit, whose GPL license does not fit this project. On six simulated studies that needed it,
+  complete results matched DESeq2's to 6 digits or better.
 - Search step counts can differ from R's, because rounding moves the stopping point slightly. The
   dispersions themselves agreed to about 1 part in a million or better on four simulated datasets.
+  For genes that vary no more than chance, the likelihood is so flat that rounding can pick another value.
+  One such gene can shift the trend, and with it many p-values slightly. None of about 118,000 genes in
+  seven studies, two of them real, had this problem.
 - Wald test only, not the likelihood ratio test. The fold change threshold tests for a larger change in
   either direction (`altHypothesis = "greaterAbs"`), not for a smaller one or one direction.
 - When the standard fit does not converge, DESeq2 uses R's `optim`, which stops a little early; this

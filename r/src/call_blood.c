@@ -37,12 +37,12 @@ static SEXP call_blood(SEXP counts, SEXP texts, SEXP shrink, SEXP alpha, SEXP mi
     SET_VECTOR_ELT(result, 2, table);
     SEXP factors = Rf_allocVector(REALSXP, (R_xlen_t) n);
     SET_VECTOR_ELT(result, 3, factors);
-    SEXP info = Rf_allocVector(REALSXP, 3);
+    SEXP info = Rf_allocVector(REALSXP, 4);
     SET_VECTOR_ELT(result, 4, info);
 
     int32_t status = deseq2_run(
         values, genes * n, text[0], length[0], text[1], length[1], text[2], length[2], text[3], length[3],
-        Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), rows, genes * COLUMNS, REAL(factors), n, REAL(info), 3, message, 2000);
+        Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), rows, genes * COLUMNS, REAL(factors), n, REAL(info), 4, message, 2000);
     const char *said = (const char *) message;
     if (status == 0) {
         said = blood_last_trap_msg();

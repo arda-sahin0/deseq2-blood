@@ -33,7 +33,7 @@ def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum):
     library.blood_thread_enter()
     table = (ctypes.c_double * (genes * COLUMNS))()
     factors = (ctypes.c_double * n)()
-    info = (ctypes.c_double * 3)()
+    info = (ctypes.c_double * 4)()
     message = (ctypes.c_uint8 * 2000)()
     arguments = [(ctypes.c_uint64 * (genes * n)).from_buffer(counts), ctypes.c_size_t(genes * n)]
     for text in texts:

@@ -26,12 +26,12 @@ fn compare_at(name: str, formula: str, pair: Vec<str>, tol: f64, alpha: f64, min
     let r = deseq2.results.run_with(c, d, alpha, minimum)?
     // R leaves out the header of the gene column.
     let want: str = "gene\t${std.sys.Fs.read_text("testdata/designs/${saved}_r.tsv")?}"
-    let off: Vec<bool> = Vec.filled<bool>(400, false)
+    let off: Vec<bool> = Vec.filled<bool>(c.genes.len(), false)
     let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
     for k in 0..names.len() {
         let expected = deseq2.dispersion_checks.column(want, names[k])
-        assert expected.len() == 400
-        for i in 0..400u64 {
+        assert expected.len() == c.genes.len() && c.genes.len() > 0
+        for i in 0..c.genes.len() {
             let got: f64 = if k == 0 { r.base_mean[i] } else if k == 1 { r.log2_fold_change[i] } else if k == 2 { r.se[i] }
                 else if k == 3 { r.stat[i] } else if k == 4 { r.pvalue[i] } else if k == 5 { r.padj[i] } else { r.dispersion[i] }
             assert same(got, expected[i], tol)

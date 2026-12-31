@@ -19,6 +19,8 @@ pub struct Results {
     factors: Vec<f64>,
     /// Genes refitted after replacing outlying counts.
     refitted: u64,
+    /// Whether the dispersion trend is a local regression, because the usual curve did not fit.
+    local_trend: bool,
     /// Mean count below which genes were left out of the adjustment.
     threshold: f64,
 }
@@ -133,6 +135,6 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
     let adjusted = deseq2.adjust.adjust(base_mean, pvalue, alpha)
     Results {
         base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, factors,
-        padj: adjusted.padj.clone(), refitted, threshold: adjusted.threshold,
+        padj: adjusted.padj.clone(), refitted, local_trend: trend.local.is_some(), threshold: adjusted.threshold,
     }
 }

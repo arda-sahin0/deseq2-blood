@@ -1,0 +1,146 @@
+// A smooth curve through scattered points by local regression, matching R's `locfit(y ~ x, weights)`
+// with its default settings. Written from the published method, not from locfit's code: Loader (1999),
+// "Local Regression and Likelihood", and the package's documentation.
+namespace deseq2.local_curve
+
+/// Share of the points used around each place where the curve is fitted.
+const NEAREST: f64 = 0.7
+/// A stretch between two such places is halved while it is longer than this many smoothing widths.
+const CUT: f64 = 0.8
+const MOST_PLACES: u64 = 100
+
+/// A quadratic in `x - center`.
+@derive(Copy) struct Quadratic { center: f64, value: f64, slope: f64, bend: f64 }
+
+/// Where the curve was fitted: height and slope there, and the smoothing width.
+@derive(Copy) struct Place { x: f64, value: f64, slope: f64, width: f64 }
+
+/// One quadratic for all points, plus what is left over, fitted at `places` (from left to right) and
+/// joined smoothly between them.
+pub struct Curve { base: Quadratic, places: Vec<Place> }
+
+fn Quadratic.at(q: Quadratic, x: f64) -> f64 {
+    let t: f64 = x - q.center
+    q.value + t * (q.slope + t * q.bend)
+}
+
+/// Weighted least squares for a quadratic, through polynomials made orthogonal under the weights.
+/// Terms that the points cannot determine are left out.
+fn quadratic(x: [f64], y: [f64], w: [f64], center: f64, scale: f64) -> Quadratic {
+    let total: f64 = 0.0
+    let middle: f64 = 0.0
+    let height: f64 = 0.0
+    for i in 0..x.len() {
+        total = total + w[i]
+        middle = middle + w[i] * (x[i] - center) / scale
+        height = height + w[i] * y[i]
+    }
+    middle = middle / total
+    height = height / total
+    let second: f64 = 0.0
+    let third: f64 = 0.0
+    let along: f64 = 0.0
+    for i in 0..x.len() {
+        let t: f64 = (x[i] - center) / scale - middle
+        second = second + w[i] * t * t
+        third = third + w[i] * t * t * t
+        along = along + w[i] * t * (y[i] - height)
+    }
+    if !(second > 1e-20 * total) { return Quadratic { center, value: height, slope: 0.0, bend: 0.0 } }
+    let tilt: f64 = along / second
+    let skew: f64 = third / second
+    let level: f64 = second / total
+    let size: f64 = 0.0
+    let curved: f64 = 0.0
+    for i in 0..x.len() {
+        let t: f64 = (x[i] - center) / scale - middle
+        let p: f64 = t * t - skew * t - level
+        size = size + w[i] * p * p
+        curved = curved + w[i] * p * (y[i] - height - tilt * t)
+    }
+    let bend: f64 = if size > 1e-20 * total { curved / size } else { 0.0 }
+    // Back to powers of (x - center).
+    Quadratic {
+        center,
+        value: height - tilt * middle + bend * (middle * middle + skew * middle - level),
+        slope: (tilt - bend * (2.0 * middle + skew)) / scale,
+        bend: bend / (scale * scale),
+    }
+}
+
+fn order_f64(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// Fits around `at`, giving nearby points more weight (tricube).
+fn place(x: [f64], y: [f64], w: [f64], at: f64) -> Place {
+    let near: Vec<f64> = Vec.with_capacity<f64>(x.len())
+    for v in x { near.push(std.f64.abs(v - at)) }
+    near.sort_by({ (a: f64, b: f64) -> Ordering => order_f64(a, b) })
+    let count: u64 = (NEAREST * x.len().to_f64()).to_u64()
+    let width: f64 = near[if count > 1 { count - 1 } else { 0 }]
+    let local: Vec<f64> = Vec.with_capacity<f64>(x.len())
+    let total: f64 = 0.0
+    for i in 0..x.len() {
+        let u: f64 = std.f64.abs(x[i] - at) / width
+        let v: f64 = 1.0 - u * u * u
+        // With a width of 0, only the points right here count.
+        local.push(if width > 0.0 { if u < 1.0 { w[i] * v * v * v } else { 0.0 } } else if x[i] == at { w[i] } else { 0.0 })
+        total = total + local[i]
+    }
+    if !(total > 0.0) { return Place { x: at, value: 0.0, slope: 0.0, width } }
+    let q: Quadratic = quadratic(x, y, local, at, if width > 0.0 { width } else { 1.0 })
+    Place { x: at, value: q.value, slope: q.slope, width }
+}
+
+/// Fits the curve. `w` holds positive weights.
+pub fn fit(x: [f64], y: [f64], w: [f64]) -> Curve requires x.len() > 0 && x.len() == y.len() && x.len() == w.len() {
+    let total: f64 = 0.0
+    let center: f64 = 0.0
+    let lo: f64 = x[0]
+    let hi: f64 = x[0]
+    for i in 0..x.len() {
+        total = total + w[i]
+        center = center + w[i] * x[i]
+        lo = std.f64.min(lo, x[i])
+        hi = std.f64.max(hi, x[i])
+    }
+    let base: Quadratic = quadratic(x, y, w, center / total, 1.0)
+    let rest: Vec<f64> = Vec.with_capacity<f64>(x.len())
+    for i in 0..x.len() { rest.push(y[i] - base.at(x[i])) }
+
+    let places: Vec<Place> = [place(x, rest, w, lo)]
+    if hi > lo { places.push(place(x, rest, w, hi)) }
+    let left: u64 = 0
+    while left + 1 < places.len() {
+        let a: Place = places[left]
+        let b: Place = places[left + 1]
+        if b.x - a.x > CUT * std.f64.min(a.width, b.width) && places.len() < MOST_PLACES {
+            let halved: Vec<Place> = Vec.with_capacity<Place>(places.len() + 1)
+            for i in 0..places.len() {
+                halved.push(places[i])
+                if i == left { halved.push(place(x, rest, w, (a.x + b.x) / 2.0)) }
+            }
+            places = move halved
+        } else {
+            left = left + 1
+        }
+    }
+    Curve { base, places }
+}
+
+/// The height of the curve at `x`: a cubic between two places, a straight line beyond the points
+/// (each on top of the overall quadratic).
+pub fn Curve.at(c: Curve, x: f64) -> f64 {
+    let last: u64 = c.places.len() - 1
+    let first: Place = c.places[0]
+    let end: Place = c.places[last]
+    if x <= first.x { return c.base.at(x) + first.value + (x - first.x) * first.slope }
+    if x >= end.x { return c.base.at(x) + end.value + (x - end.x) * end.slope }
+    let i: u64 = 0
+    while c.places[i + 1].x < x { i = i + 1 }
+    let a: Place = c.places[i]
+    let b: Place = c.places[i + 1]
+    let length: f64 = b.x - a.x
+    let t: f64 = (x - a.x) / length
+    let s: f64 = 1.0 - t
+    c.base.at(x) + s * s * ((1.0 + 2.0 * t) * a.value + t * length * a.slope) + t * t * ((3.0 - 2.0 * t) * b.value - s * length * b.slope)
+}

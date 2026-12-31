@@ -62,6 +62,7 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         "size_factors": dict(zip(counts.columns, np.frombuffer(factors).tolist())),
         "genes_refitted": int(info[0]),
         "mean_count_filter": info[1],
+        "dispersion_trend": "local" if info[3] else "parametric",
         "alpha": float(alpha),
         "lfc_threshold": float(lfc_threshold),
     }

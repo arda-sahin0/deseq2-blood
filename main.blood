@@ -83,9 +83,16 @@ pub fn main() fails {
                     std.sys.Stdio.eprintln("design: $reason")
                     fail deseq2.design.BadDesign { reason }
                 },
+                deseq2.dispersion.TrendNotCaptured => {
+                    std.sys.Stdio.eprintln("the counts vary no more than chance alone would explain, so there is no dispersion trend to fit")
+                    fail deseq2.dispersion.TrendNotCaptured {}
+                },
                 _ => ?,
             }
             std.sys.Stdio.eprintln("comparing ${design.compared}; ${design.p} coefficients; ${r.refitted} genes refitted after replacing outliers; mean count filter ${r.threshold}")
+            if r.local_trend {
+                std.sys.Stdio.eprintln("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
+            }
             out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion")
             let shrunk: Option<deseq2.shrink.Shrunk> = if shrink { .Some(deseq2.shrink.run(counts, design, r)) } else { .None }
             if shrunk is .Some(s) {

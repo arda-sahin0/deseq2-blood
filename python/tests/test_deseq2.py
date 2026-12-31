@@ -27,6 +27,8 @@ def paired():
     ("paired", "pair + condition", None, "paired"),
     ("mixed", MIXED, ("low", "ctl"), "mixed_low_ctl"),
     ("mixed", MIXED, ("ctl", "high"), "mixed_ctl_high"),
+    ("hump", "condition", None, "hump"),
+    ("few", "condition", None, "few"),
 ])
 def test_matches_r(name, design, compare, saved):
     counts, samples = load(name)
@@ -36,6 +38,7 @@ def test_matches_r(name, design, compare, saved):
     got = deseq2(counts, samples, design, compare)
     want = pd.read_csv(DATA / f"{saved}_r.tsv", sep="\t")
     assert list(got.index) == list(want.index)
+    assert got.attrs["dispersion_trend"] == ("local" if name in ("hump", "few") else "parametric")
     for column in ("baseMean", "log2FoldChange", "lfcSE", "pvalue", "padj", "dispersion"):
         # As in the port's own tests, a few genes of "mixed" differ slightly where R stops early.
         np.testing.assert_allclose(got[column], want[column], rtol=0.004 if name == "mixed" else 1e-4, atol=1e-6)

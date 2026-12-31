@@ -41,7 +41,7 @@ than 1.5 times, up or down.}
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},
 \code{padj} and \code{dispersion}, and with \code{shrink} also \code{shrunkLFC} and \code{shrunkSD}. \code{NA} marks values that
 DESeq2 leaves out on purpose. The attributes \code{compared}, \code{sizeFactors}, \code{genesRefitted},
-\code{meanCountFilter}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
+\code{meanCountFilter}, \code{dispersionTrend}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
 }
 \description{
 Runs the standard DESeq2 analysis and returns what \code{results(DESeq(dds))} would give, computed by a
