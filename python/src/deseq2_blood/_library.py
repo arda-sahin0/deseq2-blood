@@ -1,8 +1,8 @@
 """Calls the compiled Blood library.
 
-The library is built for Linux. There it is loaded directly; on Windows this same file is run as a
-helper inside WSL, which loads it and passes the numbers back unchanged. It uses only the standard
-library, so WSL needs nothing but its own python3.
+The library made for this system is loaded directly. A copy on Windows that has only the Linux library,
+as after building it in WSL, runs this same file as a helper inside WSL, which loads it and passes the
+numbers back unchanged. It uses only the standard library, so WSL needs nothing but its own python3.
 """
 import ctypes
 import json

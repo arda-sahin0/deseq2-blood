@@ -62,16 +62,74 @@ jobs:
         run: |
           sh tools/build_python.sh
           ls -la python/src/deseq2_blood
-          if [ "$RUNNER_OS" = Linux ]; then
-              echo "needs glibc $(objdump -T python/src/deseq2_blood/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
-          fi
 
-      - name: Test the Python package
-        if: always()
+      - name: Build the Python package
         run: |
-          python -m pip install -q numpy pandas pytest
-          PYTHONPATH=python/src python -m pytest -q python/tests
+          python -m pip install -q wheel pytest
+          python -m pip wheel -q --no-deps -w made ./python
+          # Names the oldest system the library itself runs on, not the one this Python was made for.
+          case "$RUNNER_OS" in
+              macOS)
+                  oldest=$(otool -l python/src/deseq2_blood/*.dylib | awk '$1 == "minos" { print $2; exit }')
+                  python -m wheel tags --remove --platform-tag "macosx_${oldest/./_}_arm64" made/*.whl ;;
+              Linux)
+                  newest=$(objdump -T python/src/deseq2_blood/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+                  echo "needs $newest"; test "$newest" = GLIBC_2.34
+                  python -m wheel tags --remove --platform-tag "manylinux_2_34_$(uname -m)" made/*.whl ;;
+              Windows)
+                  "/c/Program Files/LLVM/bin/llvm-readobj" --coff-imports python/src/deseq2_blood/*.dll | grep "Name:" ;;
+          esac
+          ls made; python -m zipfile -l made/*.whl
+
+      - name: Install and test the Python package
+        run: |
+          python -m pip install -q made/*.whl
+          python -m pytest -q python/tests 2>&1 | tail -15
 
       - name: Test the port
         if: always()
-        run: '"$BLOOD" test'
+        run: '"$BLOOD" test 2>&1 | tail -15'
+
+      - name: Analyse larger studies
+        run: |
+          mkdir tables
+          python bench/make_input.py tables/simulated 20000 24
+          mkdir -p realdata/bottomly realdata/airway
+          recount=https://bowtie-bio.sourceforge.net/recount
+          workshops=https://raw.githubusercontent.com/bioconnector/workshops/master/data
+          curl -fsSL -o realdata/bottomly/bottomly_count_table.txt $recount/countTables/bottomly_count_table.txt
+          curl -fsSL -o realdata/bottomly/bottomly_phenodata.txt $recount/phenotypeTables/bottomly_phenodata.txt
+          curl -fsSL -o realdata/airway/airway_rawcounts.csv $workshops/airway_rawcounts.csv
+          curl -fsSL -o realdata/airway/airway_metadata.csv $workshops/airway_metadata.csv
+          python bench/prepare_real.py tables
+          python bench/systems.py run tables "results/${{ matrix.name }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package ${{ matrix.name }}
+          path: made/*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results ${{ matrix.name }}
+          path: results
+
+  compare:
+    name: Same answers everywhere
+    needs: python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results *
+          path: results
+          merge-multiple: true
+      - run: |
+          python -m pip install -q numpy pandas
+          python bench/systems.py compare results "Linux x86-64"

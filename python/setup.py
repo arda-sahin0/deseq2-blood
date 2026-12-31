@@ -4,8 +4,9 @@ import pathlib
 from setuptools import setup
 from setuptools.command.bdist_wheel import bdist_wheel
 
-if not (pathlib.Path(__file__).parent / "src/deseq2_blood/libdeseq2_blood.so").exists():
-    raise SystemExit("libdeseq2_blood.so is missing: run tools/build_python.sh first")
+package = pathlib.Path(__file__).parent / "src/deseq2_blood"
+if not any(f.suffix in (".so", ".dylib", ".dll") for f in package.iterdir()):
+    raise SystemExit("the compiled library is missing: run tools/build_python.sh first")
 
 
 class PlatformWheel(bdist_wheel):
