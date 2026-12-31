@@ -14,7 +14,7 @@ fn text(b: [u8]) -> str fails { Refused } {
 /// Runs the analysis. `counts` holds one row per gene; `samples` is a sample table as text, whose
 /// lines are in the order of the count columns. `comparison` is empty for the default, or has lines of
 /// cells separated by tabs: `groups GROUP REFERENCE`, `within FACTOR VALUE`, `between FACTOR GROUP REFERENCE`
-/// (the last two may repeat), and `levels FACTOR LEVEL...` to set the order of a factor's levels.
+/// (the last two may repeat), `reduced DESIGN` for a likelihood ratio test (see `results.run_against`), and `levels FACTOR LEVEL...` to set the order of a factor's levels.
 /// `alpha` and `minimum` are the cutoffs of `results.run_with`; DESeq2's defaults are 0.1 and 0. `threads`
 /// is how many to use, 0 for one per processor.
 /// Fills `table` gene by gene (NaN where R has NA), `factors` with the size factors and `info` with
@@ -42,6 +42,7 @@ fn analyse(
     }
     let orders: Vec<Vec<str>> = Vec.new<Vec<str>>()
     let own_choice: bool = false
+    let simpler: str = ""
     let instructions: str = text(comparison)?
     for line in instructions.lines() {
         let cells = line.split("\t")
@@ -49,6 +50,10 @@ fn analyse(
             let order: Vec<str> = Vec.new<str>()
             for k in 1..cells.len() { order.push(cells[k].clone()) }
             orders.push(move order)
+            continue
+        }
+        if cells[0] == "reduced" && cells.len() == 2 {
+            simpler = cells[1].clone()
             continue
         }
         own_choice = true
@@ -72,7 +77,14 @@ fn analyse(
             deseq2.design.BadDesign { reason } => fail Refused { reason }
         }
     }
-    let r = deseq2.results.run_with(c, d, alpha, minimum, threads) catch {
+    let reduced: Option<deseq2.design.Design> = .None
+    if !simpler.is_empty() {
+        reduced = .Some(deseq2.design.reduced(d, sample_text, c.samples, simpler, orders) catch {
+            deseq2.counts.BadTable { line, reason } => fail Refused { reason: "sample table, line $line: $reason" },
+            deseq2.design.BadDesign { reason } => fail Refused { reason: "reduced design: $reason" },
+        })
+    }
+    let r = deseq2.results.run_against(c, d, reduced, alpha, minimum, threads) catch {
         deseq2.design.BadDesign { reason } => fail Refused { reason },
         deseq2.size_factors.NoUsableGenes => fail Refused { reason: "every gene has a sample without reads, so the samples cannot be normalised" },
         deseq2.dispersion.TrendNotCaptured => fail Refused { reason: "the counts vary no more than chance alone would explain, so there is no dispersion trend to fit" },

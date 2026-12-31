@@ -152,6 +152,30 @@ pub fn parse_with_levels(text: str, samples: Vec<str>, formula: str, orders: Vec
     d
 }
 
+/// The simpler design of a likelihood ratio test: `full` with some terms left out. `1` alone leaves out
+/// everything. The other arguments are those that `full` was made from.
+pub fn reduced(full: Design, text: str, samples: Vec<str>, formula: str, orders: Vec<Vec<str>>) -> Design fails { deseq2.counts.BadTable, BadDesign } {
+    let kept: str = ""
+    for piece in formula.replace("~", "").split("+") {
+        let term = piece.trim()
+        if term == "1" || term.is_empty() { continue }
+        if !kept.is_empty() { kept.push(" + ") }
+        kept.push(term)
+    }
+    let d: Design = if kept.is_empty() { from_columns([Vec.filled<f64>(full.n, 1.0)])? } else { parse_with_levels(text, samples, kept, orders)? }
+    // Every column must be a combination of the full design's columns.
+    let inside: bool = d.p < full.p
+    for j in 0..d.p {
+        let column: Vec<f64> = Vec.with_capacity<f64>(d.n)
+        for i in 0..d.n { column.push(d.q[i * d.p + j]) }
+        let shared: f64 = 0.0
+        for v in full.project(column) { shared = shared + v * v }
+        if std.f64.abs(shared - 1.0) > 1e-9 { inside = false }
+    }
+    if !inside { fail BadDesign { reason: "the reduced design must be the full design with one or more terms left out" } }
+    d
+}
+
 /// The terms that one piece of a formula stands for, as names of columns: `a:b` is one term, and
 /// `a*b` is `a`, `b` and `a:b`.
 fn expand(piece: str, header: Vec<str>) -> Vec<Vec<str>> fails { BadDesign } {

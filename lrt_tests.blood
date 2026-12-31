@@ -1,0 +1,97 @@
+// Checks the likelihood ratio test against R's DESeq2 1.46.0, whose results are saved in testdata/ by
+// tools/save_lrt_results.sh. These tests read files, so they need native test runs.
+namespace deseq2.lrt_checks
+
+fn check(counts: str, samples: str, saved: str, formula: str, simpler: str, tol: f64) needs { std.sys.Fs, std.tasks.Tasks } fails {
+    std.sys.IoError, std.Malformed, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes,
+    deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} {
+    let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/$counts")?)?
+    let table = std.sys.Fs.read_text("testdata/$samples")?
+    let d = deseq2.design.parse_tsv(table, c.samples, formula)?
+    let small = deseq2.design.reduced(d, table, c.samples, simpler, Vec.new<Vec<str>>())?
+    let r = deseq2.results.run_against(c, d, .Some(small), 0.1, 0.0, 0)?
+    let want: str = "gene\t${std.sys.Fs.read_text("testdata/$saved")?}"
+    let names: Vec<str> = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion"]
+    for k in 0..names.len() {
+        let expected = deseq2.dispersion_checks.column(want, names[k])
+        assert expected.len() == c.genes.len()
+        for i in 0..c.genes.len() {
+            let got: f64 = if k == 0 { r.base_mean[i] } else if k == 1 { r.log2_fold_change[i] } else if k == 2 { r.se[i] }
+                else if k == 3 { r.stat[i] } else if k == 4 { r.pvalue[i] } else if k == 5 { r.padj[i] } else { r.dispersion[i] }
+            assert deseq2.dispersion_checks.same(got, expected[i], tol)
+        }
+    }
+}
+
+test "a test of any difference between groups matches R" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        check("designs/four.tsv", "designs/four_samples.tsv", "designs/four_lrt_r.tsv", "condition", "1", 1e-5)?
+        check("deseq2_input.tsv", "deseq2_samples.tsv", "deseq2_lrt_r.tsv", "condition", "~ 1", 1e-5)?
+        // Here some genes are fitted again after outliers are replaced.
+        check("replace_input.tsv", "replace_samples.tsv", "replace_lrt_r.tsv", "condition", "1", 1e-5)?
+    }
+}
+
+test "leaving out one of several terms matches R" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        check("designs/mixed.tsv", "designs/mixed_samples.tsv", "designs/mixed_lrt_r.tsv", "batch + number(age) + condition", "batch + number(age)", 2e-3)?
+        check("designs/cells.tsv", "designs/cells_samples.tsv", "designs/cells_lrt_r.tsv", "cell*drug", "cell + drug", 1e-5)?
+    }
+}
+
+test "chi-squared tail matches R's pchisq" {
+    let x: Vec<f64> = [0.001, 2.0, 900.0, 0.7, 80.0, 6.0, 15.0, 900.0, 31.0, 90.0, 80.0]
+    let df: Vec<f64> = [1.0, 1.0, 1.0, 2.0, 2.0, 5.0, 5.0, 5.0, 30.0, 30.0, 30.0]
+    let want: Vec<f64> = [
+        0.97477287936996038, 0.15729920705028447, 9.8134278542963773e-198, 0.70468808971871355, 4.2483542552915889e-18,
+        0.30621891841327842, 0.010362337915786434, 2.6614147330185115e-192, 0.4154071101477918, 6.5673268200014947e-08,
+        1.9756232434910639e-06,
+    ]
+    for i in 0..x.len() {
+        assert std.f64.abs(deseq2.special.chi_squared_above(x[i], df[i]) / want[i] - 1.0) < 1e-12
+    }
+    assert deseq2.special.chi_squared_above(-0.1, 2.0) == 1.0
+    assert std.f64.is_nan(deseq2.special.chi_squared_above(std.f64.NAN, 2.0))
+}
+
+const TABLE: str = "sample\tcell\tdrug\tage\na\tA\tctl\t1\nb\tA\ttrt\t2\nc\tB\tctl\t4\nd\tB\ttrt\t8\ne\tA\tctl\t3\nf\tA\ttrt\t5\ng\tB\tctl\t7\nh\tB\ttrt\t6\n"
+
+fn problem(formula: str, simpler: str) -> str {
+    let names = "a b c d e f g h".split(" ")
+    let d = deseq2.design.parse_tsv(TABLE, names, formula) catch { _ => return "bad design" }
+    let r = deseq2.design.reduced(d, TABLE, names, simpler, Vec.new<Vec<str>>()) catch {
+        deseq2.design.BadDesign { reason } => return reason,
+        _ => return "bad table",
+    }
+    "${r.p}"
+}
+
+test "a reduced design leaves out terms and adds none" {
+    let refused: str = "the reduced design must be the full design with one or more terms left out"
+    assert problem("cell*drug", "1") == "1"
+    assert problem("cell*drug", "1 + drug") == "2"
+    assert problem("cell*drug", "cell + drug") == "3"
+    assert problem("cell*drug", "drug*cell") == refused
+    assert problem("cell", "drug") == refused
+    assert problem("cell + drug", "number(age)") == refused
+    assert problem("cell + drug", "cell*drug") == refused
+    assert problem("cell", "dose").contains("dose")
+}
+
+test "a reduced design does not go with a minimum fold change" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/four.tsv")?)?
+        let table = std.sys.Fs.read_text("testdata/designs/four_samples.tsv")?
+        let d = deseq2.design.parse_tsv(table, c.samples, "condition")?
+        let small = deseq2.design.reduced(d, table, c.samples, "1", Vec.new<Vec<str>>())?
+        deseq2.results.run_against(c, d, .Some(small), 0.1, 1.0, 0) catch {
+            deseq2.design.BadDesign { reason } => {
+                assert reason.contains("cannot be combined with a reduced design")
+                return
+            },
+            _ => ?,
+        }
+        assert false
+    }
+}

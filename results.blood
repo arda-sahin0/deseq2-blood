@@ -1,4 +1,5 @@
-// The whole analysis, equivalent to `results(DESeq(dds), alpha, lfcThreshold)` in DESeq2 (LGPL >= 3).
+// The whole analysis, equivalent to `results(DESeq(dds), alpha, lfcThreshold)` in DESeq2 (LGPL >= 3), also
+// with `DESeq(dds, test = "LRT", reduced)`.
 namespace deseq2.results
 
 /// Outliers are replaced only where at least this many samples have the same factors.
@@ -46,10 +47,19 @@ pub fn run(c: deseq2.counts.Counts, d: deseq2.design.Design) -> Results needs { 
 /// to use, 0 for one per processor; it does not change the results.
 pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, minimum: f64, threads: u64) -> Results needs { std.tasks.Tasks } fails {
     deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
+} { run_against(c, d, .None, alpha, minimum, threads)? }
+
+/// Like `run_with`. With a `reduced` design (see `design.reduced`), `stat` and the p-values are those of a
+/// likelihood ratio test: whether the terms it leaves out matter at all. Fold changes stay as they are.
+pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Option<deseq2.design.Design>, alpha: f64, minimum: f64, threads: u64) -> Results needs { std.tasks.Tasks } fails {
+    deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign, deseq2.dispersion.TrendNotCaptured
 } {
     if !(alpha > 0.0 && alpha < 1.0) { fail deseq2.design.BadDesign { reason: "the significance cutoff must be between 0 and 1" } }
     if !(minimum >= 0.0 && minimum < std.f64.INFINITY) {
         fail deseq2.design.BadDesign { reason: "the minimum fold change must be a log2 value of 0 or more" }
+    }
+    if minimum > 0.0 && reduced.is_some() {
+        fail deseq2.design.BadDesign { reason: "a minimum fold change cannot be combined with a reduced design: that test is about several effects at once" }
     }
     let n: u64 = c.samples.len()
     let p: u64 = d.p
@@ -67,6 +77,11 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
     let dispersion: Vec<f64> = last.dispersion.clone()
     let change: Vec<f64> = fit.change.clone()
     let se: Vec<f64> = fit.change_se.clone()
+    let ratio: Vec<f64> = Vec.new<f64>()
+    if reduced is .Some(simple) {
+        ratio = deseq2.wald.deviances(c, factors, simple, last.dispersion, threads)
+        for gene in 0..genes { ratio[gene] = ratio[gene] - fit.deviance[gene] }
+    }
 
     // Replace outlying counts and refit those genes, keeping the trend and prior.
     let replaceable = deseq2.outliers.in_cell_of(d, REPLACE_FROM)
@@ -84,6 +99,10 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
         let sub_own = deseq2.dispersion.gene_wise(sub, factors, d, threads)
         let sub_last = deseq2.dispersion.shrink_with(sub, d, sub_own, trend.for_means(sub_own), last.prior_variance, threads)
         let sub_fit = deseq2.wald.fit(sub, factors, d, sub_last.dispersion, threads)
+        if reduced is .Some(simple) {
+            let simpler = deseq2.wald.deviances(sub, factors, simple, sub_last.dispersion, threads)
+            for j in 0..flagged.len() { ratio[flagged[j]] = simpler[j] - sub_fit.deviance[j] }
+        }
         for j in 0..flagged.len() {
             let gene: u64 = flagged[j]
             base_mean[gene] = sub_own.base_mean[j]
@@ -120,9 +139,10 @@ pub fn run_with(c: deseq2.counts.Counts, d: deseq2.design.Design, alpha: f64, mi
                 z = 0.0
             }
         }
+        if reduced.is_some() { z = ratio[gene] }
         let outlier: bool = worst[gene] > cutoff && !(d.two_groups && keeps_p_value(c, distances, gene))
         stat.push(z)
-        pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else if minimum > 0.0 { deseq2.special.normal_beyond(change[gene], se[gene], minimum) } else { deseq2.special.normal_two_sided(z) })
+        pvalue.push(if outlier || std.f64.is_nan(z) { std.f64.NAN } else if reduced is .Some(simple) { deseq2.special.chi_squared_above(z, (p - simple.p).to_f64()) } else if minimum > 0.0 { deseq2.special.normal_beyond(change[gene], se[gene], minimum) } else { deseq2.special.normal_two_sided(z) })
     }
     // Genes left without any reads by the replacement count as unchanged.
     for gene in flagged {

@@ -31,10 +31,14 @@
 #' @param between With an interaction, how much the effect differs: `c("cell", "B", "A")` gives the effect
 #'   in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.
 #' @param threads How many processor threads to use: all available ones by default. The results are the same.
+#' @param reduced Makes the p-values those of a likelihood ratio test, as `DESeq(dds, test = "LRT", reduced)`
+#'   does: whether the terms of `design` left out here matter at all. For any difference between three or
+#'   more groups, use `~ batch` with the design `~ batch + condition`, or `~ 1` to leave out everything.
+#'   Fold changes are still for `contrast`.
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
-#'   `meanCountFilter`, `dispersionTrend`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
+#'   `meanCountFilter`, `dispersionTrend`, `test`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
 #' @examples
 #' set.seed(1)
 #' mean <- 2^rnorm(1000, 6, 2)
@@ -47,7 +51,7 @@
 #' @useDynLib deseq2blood, .registration = TRUE
 #' @export
 deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0,
-                   within = NULL, between = NULL, threads = NULL) {
+                   within = NULL, between = NULL, threads = NULL, reduced = NULL) {
   if (!is.null(threads) && !(is.numeric(threads) && length(threads) == 1L && isTRUE(threads >= 1 && threads == floor(threads)))) {
     stop("threads must be a whole number of 1 or more")
   }
@@ -64,7 +68,7 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
     given <- dataset$size_factors
   }
   counts <- check_counts(counts)
-  model <- describe(counts, samples, design, contrast, within, between)
+  model <- describe(counts, samples, design, contrast, within, between, reduced)
   out <- .Call(call_blood, counts, enc2utf8(model$texts), isTRUE(shrink),
                as.double(alpha), as.double(lfcThreshold), as.double(if (is.null(threads)) 0 else threads))
   if (out[[1]] == 2L) stop(out[[2]])
@@ -89,6 +93,7 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   local <- out[[5]][4] == 1
   if (local) message("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
   attr(result, "dispersionTrend") <- if (local) "local" else "parametric"
+  attr(result, "test") <- if (is.null(reduced)) "Wald" else "LRT"
   attr(result, "alpha") <- alpha
   attr(result, "lfcThreshold") <- lfcThreshold
   if (isTRUE(shrink)) attr(result, "priorScale") <- out[[5]][3]
@@ -125,7 +130,7 @@ check_counts <- function(counts) {
 }
 
 # Turns the samples, design and comparison into the texts that library.blood reads.
-describe <- function(counts, samples, design, contrast, within, between) {
+describe <- function(counts, samples, design, contrast, within, between, reduced = NULL) {
   if (!is.data.frame(samples)) samples <- as.data.frame(samples)
   named <- !is.null(colnames(counts)) && .row_names_info(samples) > 0L
   if (named) {
@@ -215,6 +220,22 @@ describe <- function(counts, samples, design, contrast, within, between) {
   shown <- ifelse(is_number, paste0("number(", variables, ")"), variables)
   names(shown) <- variables
   written <- paste(vapply(terms, function(term) paste(shown[term], collapse = ":"), ""), collapse = " + ")
+  if (!is.null(reduced)) {
+    if (!inherits(reduced, "formula") || length(reduced) != 2L) stop("reduced must be a formula, such as ~ batch or ~ 1")
+    simpler <- stats::terms(reduced)
+    if (attr(simpler, "intercept") == 0L || !is.null(attr(simpler, "offset"))) {
+      stop("designs without an intercept, or with an offset, are not supported")
+    }
+    kept <- character()
+    if (length(attr(simpler, "term.labels"))) {
+      used <- attr(simpler, "factors") > 0L
+      own <- gsub("^`|`$", "", rownames(used))
+      absent <- setdiff(own, variables)
+      if (length(absent)) stop("reduced has '", absent[1], "', which is not in the design")
+      kept <- apply(used, 2, function(uses) paste(shown[own[uses]], collapse = ":"))
+    }
+    lines <- c(lines, paste0("reduced\t", if (length(kept)) paste(kept, collapse = " + ") else "1"))
+  }
   list(texts = c(paste0(paste(table, collapse = "\n"), "\n"), written, paste(lines, collapse = "\n")),
        explain = is.null(contrast) && is.null(within) && is.null(between) && length(terms[[length(terms)]]) > 1L)
 }

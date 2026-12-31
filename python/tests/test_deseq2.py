@@ -188,3 +188,36 @@ def test_bad_input_is_explained(paired, change, reason):
     given = dict(counts=counts, samples=samples, design="pair + condition", compare=groups(paired))
     with pytest.raises(ValueError, match=reason):
         deseq2(**{**given, **change(counts, samples)})
+
+
+@pytest.mark.parametrize("name, design, reduced, compare, where", [
+    ("four", "condition", "1", None, {}),
+    ("mixed", MIXED, "batch + age", None, {}),
+    ("cells", "cell*drug", "drug + cell", ("trt", "ctl"), dict(between=("cell", "C", "A"))),
+])
+def test_likelihood_ratio_matches_r(name, design, reduced, compare, where):
+    counts, samples = load(name)
+    if compare is None:
+        groups = list(dict.fromkeys(samples["condition"]))
+        compare = (groups[-1], groups[0])
+    got = deseq2(counts, samples, design, compare, reduced=reduced, **where)
+    want = pd.read_csv(DATA / f"{name}_lrt_r.tsv", sep="\t")
+    assert got.attrs["test"] == "LRT"
+    # Named groups without reads give a fold change of 0, which these saved results, made without `contrast`, lack.
+    kept = got["log2FoldChange"] != 0
+    assert kept.sum() >= len(got) - 1
+    np.testing.assert_allclose(got["log2FoldChange"][kept], want["log2FoldChange"][kept], rtol=0.002, atol=1e-6)
+    for column in ("stat", "pvalue", "padj"):
+        np.testing.assert_allclose(got[column], want[column], rtol=0.002 if name == "mixed" else 1e-4, atol=1e-6)
+
+
+@pytest.mark.parametrize("reduced, options, problem", [
+    ("batch", {}, "not in the design"),
+    ("condition", {}, "left out"),
+    ("1", dict(lfc_threshold=1), "cannot be combined"),
+])
+def test_bad_reduced_designs_are_explained(reduced, options, problem):
+    counts, samples = load("four")
+    groups = list(dict.fromkeys(samples["condition"]))
+    with pytest.raises(ValueError, match=problem):
+        deseq2(counts, samples, "condition", (groups[-1], groups[0]), reduced=reduced, **options)

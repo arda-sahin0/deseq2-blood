@@ -121,6 +121,45 @@ pub fn normal_beyond(change: f64, se: f64, minimum: f64) -> f64 {
     0.5 * std.f64.erfc((size - minimum) / se / root) + 0.5 * std.f64.erfc((size + minimum) / se / root)
 }
 
+/// The chance that a chi-squared variable with `df` degrees of freedom exceeds `x`.
+pub fn chi_squared_above(x: f64, df: f64) -> f64 {
+    if std.f64.is_nan(x) { return x }
+    if x <= 0.0 { return 1.0 }
+    let a: f64 = 0.5 * df
+    let z: f64 = 0.5 * x
+    let front: f64 = std.f64.exp(a * std.f64.ln(z) - z - lgamma(a))
+    if z < a + 1.0 {
+        // Power series of the lower tail.
+        let term: f64 = 1.0 / a
+        let sum: f64 = term
+        for k in 1..1000u64 {
+            term = term * z / (a + k.to_f64())
+            sum = sum + term
+            if term < 1e-17 * sum { break }
+        }
+        return 1.0 - front * sum
+    }
+    // Continued fraction of the upper tail (modified Lentz).
+    let b: f64 = z + 1.0 - a
+    let c: f64 = 1e300
+    let d: f64 = 1.0 / b
+    let h: f64 = d
+    for k in 1..1000u64 {
+        let i: f64 = k.to_f64()
+        let step: f64 = i * (a - i)
+        b = b + 2.0
+        d = step * d + b
+        if std.f64.abs(d) < 1e-300 { d = 1e-300 }
+        c = b + step / c
+        if std.f64.abs(c) < 1e-300 { c = 1e-300 }
+        d = 1.0 / d
+        let factor: f64 = c * d
+        h = h * factor
+        if std.f64.abs(factor - 1.0) < 1e-15 { break }
+    }
+    front * h
+}
+
 /// Continued fraction of the incomplete beta function (modified Lentz).
 fn beta_fraction(a: f64, b: f64, x: f64) -> f64 {
     let tiny: f64 = 1e-300

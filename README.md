@@ -15,6 +15,7 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Designs with several factors, categories or numbers | Done, matches R's DESeq2 1.46.0 (see limits below) |
 | Interactions between factors | Done, matches R's DESeq2 1.46.0 (see "Interactions") |
 | Model fitting and Wald test | Done, matches R's DESeq2 1.46.0 |
+| Likelihood ratio test | Done, matches R's DESeq2 1.46.0 (see "Three or more groups") |
 | Outlier removal and replacement (Cook's distance) | Done, matches R's DESeq2 1.46.0 |
 | Adjusted p-values, independent filtering | Done, matches R's DESeq2 1.46.0 |
 | Fold change shrinkage | Done, close to apeglm 1.28.0 (see "Shrinkage") |
@@ -86,6 +87,25 @@ as in DESeq2, with p-values within 0.03%. Shrunken fold changes typically differ
 (log2) or less. In designs with 9 coefficients, up to 8 of 495 genes differed by 0.02 to 0.05; in the 6
 cases that were checked, this port's value fits the published formula better, as apeglm's search stops early.
 
+## Three or more groups
+
+To find genes that differ between any of several groups or time points, leave terms out of the design with
+`--reduced`, like `DESeq(dds, test = "LRT", reduced = ~ batch)` in R:
+
+```sh
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "batch + condition" --reduced batch
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv "cell*drug" --reduced "cell + drug"
+~/.blood/bin/blood run -- COUNTS.tsv SAMPLES.tsv condition --reduced 1
+```
+
+`stat`, `pvalue` and `padj` then say whether the terms left out matter at all (a likelihood ratio test). The
+first example asks whether condition matters, the second whether the drug's effect depends on the cell line in
+any way, and `1` leaves out everything. The fold change is still for one comparison only, so a gene can be
+significant with a small one. It cannot be combined with `--lfc`.
+
+17 designs, four of them on real data (Bottomly, airway and Hammer), gave the same significant genes as DESeq2,
+with p-values within 0.1% except for one gene with p = 4e-168 (0.4%).
+
 ## Cutoffs
 
 - `--alpha 0.05` sets the adjusted p-value cutoff you will use, like `alpha` in R's `results()`. The
@@ -145,7 +165,7 @@ even where outliers were replaced.
   For genes that vary no more than chance, the likelihood is so flat that rounding can pick another value.
   One such gene can shift the trend, and with it many p-values slightly. None of about 118,000 genes in
   seven studies, two of them real, had this problem.
-- Wald test only, not the likelihood ratio test. The fold change threshold tests for a larger change in
+- The fold change threshold tests for a larger change in
   either direction (`altHypothesis = "greaterAbs"`), not for a smaller one or one direction.
 - When the standard fit does not converge, DESeq2 uses R's `optim`, which stops a little early; this
   finds the exact maximum. Differences are usually tiny, but for genes with reads in only a sample or

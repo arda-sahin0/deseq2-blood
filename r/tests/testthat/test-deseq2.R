@@ -131,6 +131,22 @@ test_that("factor levels and contrasts work as in DESeq2", {
               run_original(s, ~ pair + condition, contrast = contrast))
 })
 
+test_that("likelihood ratio tests work as in DESeq2", {
+  saved <- function(name) read.delim(file.path(data, paste0(name, "_lrt_r.tsv")))
+  s <- load_study("four")
+  got <- deseq2(s$counts, s$samples, ~ condition, reduced = ~ 1)
+  expect_same(got, saved("four"))
+  expect_identical(attr(got, "test"), "LRT")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, reduced = ~ batch), "not in the design")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, reduced = ~ condition), "left out")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, reduced = "1"), "must be a formula")
+  expect_error(deseq2(s$counts, s$samples, ~ condition, reduced = ~ 1, lfcThreshold = 1), "cannot be combined")
+  s <- load_study("mixed")
+  expect_same(deseq2(s$counts, s$samples, ~ batch + age + condition, reduced = ~ batch + age), saved("mixed"), 0.002)
+  s <- load_study("cells")
+  expect_same(suppressMessages(deseq2(s$counts, s$samples, ~ cell * drug, reduced = ~ cell + drug)), saved("cells"))
+})
+
 test_that("cutoffs work as in DESeq2", {
   s <- load_study("four")
   got <- deseq2(s$counts, s$samples, ~ condition, alpha = 0.05, lfcThreshold = 0.5)

@@ -14,7 +14,8 @@ deseq2(
   lfcThreshold = 0,
   within = NULL,
   between = NULL,
-  threads = NULL
+  threads = NULL,
+  reduced = NULL
 )
 }
 \arguments{
@@ -47,12 +48,17 @@ cell B. In DESeq2 this takes a list contrast that adds the interaction coefficie
 in cell B minus the effect in cell A. Use a list of these for interactions of three variables or more.}
 
 \item{threads}{How many processor threads to use: all available ones by default. The results are the same.}
+
+\item{reduced}{Makes the p-values those of a likelihood ratio test, as \code{DESeq(dds, test = "LRT", reduced)}
+does: whether the terms of \code{design} left out here matter at all. For any difference between three or
+more groups, use \code{~ batch} with the design \code{~ batch + condition}, or \code{~ 1} to leave out everything.
+Fold changes are still for \code{contrast}.}
 }
 \value{
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},
 \code{padj} and \code{dispersion}, and with \code{shrink} also \code{shrunkLFC} and \code{shrunkSD}. \code{NA} marks values that
 DESeq2 leaves out on purpose. The attributes \code{compared}, \code{sizeFactors}, \code{genesRefitted},
-\code{meanCountFilter}, \code{dispersionTrend}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
+\code{meanCountFilter}, \code{dispersionTrend}, \code{test}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
 }
 \description{
 Runs the standard DESeq2 analysis and returns what \code{results(DESeq(dds))} would give, computed by a

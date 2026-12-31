@@ -30,6 +30,16 @@ first. Samples are matched by name when `samples` has row names. Design matrices
 and normalization factors are not supported and stop with an error; the project's main README lists the
 other limits.
 
+## Three or more groups
+
+`reduced` gives a likelihood ratio test, like `DESeq(dds, test = "LRT", reduced = ~ batch)`:
+
+```r
+deseq2(counts, samples, ~ batch + condition, reduced = ~ batch)   # does condition matter at all?
+```
+
+A `DESeqDataSet` that was already tested this way still needs `reduced` again; otherwise you get the Wald test.
+
 ## Interactions
 
 With `~ cell * drug`, the effect of a drug may differ between cell lines:

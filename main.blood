@@ -29,6 +29,7 @@ pub fn main() fails {
         let alpha: f64 = 0.1
         let minimum: f64 = 0.0
         let threads: u64 = 0
+        let simpler: str = ""
         let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
             group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
         }
@@ -46,6 +47,14 @@ pub fn main() fails {
                     }
                 }
                 if given[at] == "--alpha" { alpha = value } else { minimum = value }
+                at = at + 1
+            } else if given[at] == "--reduced" {
+                let value = values_after(given, at, 1) catch { _ => Vec.new<str>() }
+                if value.is_empty() || value[0].trim().is_empty() {
+                    std.sys.Stdio.eprintln("--reduced needs a design after it, or 1 to leave out everything")
+                    fail deseq2.design.BadDesign { reason: "--reduced needs a design after it" }
+                }
+                simpler = value[0].clone()
                 at = at + 1
             } else if given[at] == "--threads" {
                 let value = values_after(given, at, 1) catch { _ => Vec.new<str>() }
@@ -75,15 +84,18 @@ pub fn main() fails {
             at = at + 1
         }
         if args.len() < 1 || args.len() == 4 || args.len() > 5 {
-            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--within FACTOR VALUE] [--between FACTOR GROUP REFERENCE] [--alpha 0.05] [--lfc 0.585] [--shrink]")
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--within FACTOR VALUE] [--between FACTOR GROUP REFERENCE] [--reduced DESIGN] [--alpha 0.05] [--lfc 0.585] [--shrink] [--threads N]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
             std.sys.Stdio.eprintln("GROUP REFERENCE picks two groups of the last factor. Without them, its last group is compared with its first.")
             std.sys.Stdio.eprintln("Write number(age) for a column of measurements. Without DESIGN, the second column is used.")
             std.sys.Stdio.eprintln("Write cell*drug if the effect of drug may depend on cell. Then --within cell B gives its effect in cell B, and")
             std.sys.Stdio.eprintln("--between cell B A how much larger it is in B than in A. With neither, nor groups, the last levels are compared this way.")
+            std.sys.Stdio.eprintln("--reduced tests whether the terms of DESIGN that you leave out matter at all, for example any difference")
+            std.sys.Stdio.eprintln("between three or more groups: \"batch + condition\" --reduced batch, or --reduced 1 to leave out everything.")
             std.sys.Stdio.eprintln("--alpha sets the adjusted p-value cutoff you will use (default 0.1), which the filtering then aims for.")
             std.sys.Stdio.eprintln("--lfc tests for a change larger than this log2 fold change, instead of any change; 0.585 means 1.5 times.")
             std.sys.Stdio.eprintln("--shrink adds fold changes pulled toward zero where the data are weak, for ranking and plots.")
+            std.sys.Stdio.eprintln("--threads sets how many processor threads to use (default all); the results are the same.")
             return
         }
         let count_text = std.sys.Fs.read_text(args[0])?
@@ -122,7 +134,17 @@ pub fn main() fails {
                     }
                 }
             }
-            let r = deseq2.results.run_with(counts, design, alpha, minimum, threads) catch {
+            let reduced: Option<deseq2.design.Design> = .None
+            if !simpler.is_empty() {
+                reduced = .Some(deseq2.design.reduced(design, sample_text, counts.samples, simpler, Vec.new<Vec<str>>()) catch {
+                    deseq2.counts.BadTable { line, reason } => fail deseq2.counts.BadTable { line, reason },
+                    deseq2.design.BadDesign { reason } => {
+                        std.sys.Stdio.eprintln("reduced design: $reason")
+                        fail deseq2.design.BadDesign { reason }
+                    },
+                })
+            }
+            let r = deseq2.results.run_against(counts, design, reduced, alpha, minimum, threads) catch {
                 deseq2.design.BadDesign { reason } => {
                     std.sys.Stdio.eprintln("design: $reason")
                     fail deseq2.design.BadDesign { reason }
@@ -134,6 +156,9 @@ pub fn main() fails {
                 _ => ?,
             }
             std.sys.Stdio.eprintln("comparing ${design.compared}; ${design.p} coefficients; ${r.refitted} genes refitted after replacing outliers; mean count filter ${r.threshold}")
+            if reduced.is_some() {
+                std.sys.Stdio.eprintln("p-values are for the full design against '$simpler', not for this comparison alone")
+            }
             if r.local_trend {
                 std.sys.Stdio.eprintln("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
             }

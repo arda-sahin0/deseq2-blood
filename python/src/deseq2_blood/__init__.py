@@ -13,7 +13,7 @@ _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "di
 
 
 def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_threshold=0.0, within=None, between=None,
-           threads=None):
+           threads=None, reduced=None):
     """Find genes whose expression differs between two groups of samples.
 
     Parameters
@@ -47,6 +47,11 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     threads : int
         How many processor threads to use: all available ones if left out. The results are the same.
 
+    reduced : str
+        Makes the p-values those of a likelihood ratio test: whether the terms of `design` that are left
+        out here matter at all. For any difference between three or more groups, use "batch" with the
+        design "batch + condition", or "1" to leave out everything. Fold changes are still for `compare`.
+
     Returns
     -------
     DataFrame
@@ -57,7 +62,7 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     if threads is not None and (isinstance(threads, bool) or int(threads) != threads or threads < 1):
         raise ValueError("threads must be a whole number of 1 or more")
     values = _check_counts(counts)
-    texts = _describe(counts, samples, design, compare, within, between)
+    texts = _describe(counts, samples, design, compare, within, between, reduced)
     status, message, info, numbers, factors = _library.run(
         bytearray(values.tobytes()), *values.shape, texts, bool(shrink),
         float(alpha), float(lfc_threshold), int(threads or 0),
@@ -75,6 +80,7 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         "genes_refitted": int(info[0]),
         "mean_count_filter": info[1],
         "dispersion_trend": "local" if info[3] else "parametric",
+        "test": "Wald" if reduced is None else "LRT",
         "alpha": float(alpha),
         "lfc_threshold": float(lfc_threshold),
     }
@@ -101,7 +107,7 @@ def _check_counts(counts):
     return values.astype("<u8", order="C")
 
 
-def _describe(counts, samples, design, compare, within, between):
+def _describe(counts, samples, design, compare, within, between, reduced):
     """The sample table as text in the order of the count columns, the design, and the comparison (see
     library.blood)."""
     if not isinstance(samples, pd.DataFrame):
@@ -161,6 +167,22 @@ def _describe(counts, samples, design, compare, within, between):
             example = "1.5" if numbers[name] else repr(columns[name][0])
             raise ValueError(f"the effect of {last!r} depends on {name!r}: say where to measure it, as in "
                              f"within={{{name!r}: {example}}}, or use between to compare its effects")
+
+    if reduced is not None:
+        kept = []
+        for term in reduced.replace("~", "").split("+"):
+            term = term.strip()
+            if term == "1":
+                continue
+            parts = [term] if term in columns else re.split(r"([*:])", term)
+            for i in range(0, len(parts), 2):
+                number = re.fullmatch(r"number\(\s*(.*?)\s*\)", parts[i].strip())
+                name = number.group(1) if number else parts[i].strip()
+                if name not in columns:
+                    raise ValueError(f"reduced has {name!r}, which is not in the design")
+                parts[i] = f"number({name})" if numbers[name] else name
+            kept.append("".join(parts))
+        lines.append(["reduced", " + ".join(kept) or "1"])
 
     header, rows = ["sample", *columns], zip(map(str, range(len(samples))), *columns.values())
     table = [header, *map(list, rows)]

@@ -24,6 +24,8 @@ results.sort_values("padj").head(20)
   filtering step aims to find the most genes at this cutoff.
 - **lfc_threshold:** tests for a change larger than this log2 fold change, instead of any change. For more
   than 1.5 times, up or down, use `numpy.log2(1.5)`.
+- **reduced:** a likelihood ratio test of the terms left out here, for example `reduced="batch"` to find
+  genes that differ between any of three or more conditions. Fold changes are still for `compare`.
 - **shrink:** adds `shrunkLFC` and `shrunkSD`, for ranking and plots.
 - **threads:** how many processor threads to use, all available ones if left out. The results are the same.
 

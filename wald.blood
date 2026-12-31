@@ -325,6 +325,42 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
     GeneFit { change, change_se, beta: move beta, se, converged, iterations, deviance, mu: move mu, hat }
 }
 
+/// -2 times the log likelihood of each gene under the design `d`, NaN for genes without reads.
+pub fn deviances(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, threads: u64) -> Vec<f64> needs { std.tasks.Tasks } {
+    let genes: u64 = c.genes.len()
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> Vec<f64> =>
+        deviances_of(c, factors, d, dispersion, deseq2.parallel.start(b), deseq2.parallel.end(b, genes))
+    })
+    let out: Vec<f64> = Vec.with_capacity<f64>(genes)
+    for part in parts { for v in part { out.push(v) } }
+    out
+}
+
+fn deviances_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, from: u64, to: u64) -> Vec<f64> {
+    let n: u64 = d.n
+    let out: Vec<f64> = Vec.with_capacity<f64>(to - from)
+    let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    let mu: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    for gene in from..to {
+        if std.f64.is_nan(dispersion[gene]) {
+            out.push(std.f64.NAN)
+            continue
+        }
+        for i in 0..n { y[i] = c.at(gene, i).to_f64() }
+        if d.p == 1 {
+            // With only an intercept, DESeq2 takes the mean normalized count instead of fitting.
+            let mean: f64 = 0.0
+            for i in 0..n { mean = mean + y[i] / factors[i] }
+            mean = mean / n.to_f64()
+            for i in 0..n { mu[i] = factors[i] * mean }
+            out.push(-2.0 * log_likelihood(y, mu, 1.0 / dispersion[gene]))
+        } else {
+            out.push(fit_gene(y, factors, dispersion[gene], d).deviance)
+        }
+    }
+    out
+}
+
 /// Fits every gene, with `dispersion` held fixed.
 pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, threads: u64) -> Fit needs { std.tasks.Tasks } {
     let genes: u64 = c.genes.len()
