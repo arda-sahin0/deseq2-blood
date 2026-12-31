@@ -158,6 +158,41 @@ test_that("cutoffs work as in DESeq2", {
   expect_error(deseq2(s$counts, s$samples, ~ condition, alpha = "a"), "one number")
 })
 
+test_that("many outliers give a warning, as in newer versions of DESeq2", {
+  s <- load_study("paired")
+  saved <- read.delim(file.path(dirname(data), "outliers_r.tsv"))
+  for (design in c("condition", "pair + condition")) {
+    formula <- as.formula(paste("~", design))
+    want <- saved[saved$study == "paired" & saved$design == design, ]
+    many <- design == "condition"
+    given <- capture_warnings(got <- deseq2(s$counts, s$samples, formula))
+    expect_length(given, as.integer(many))
+    if (many) expect_match(given, "^12 of 400 genes with reads \\(3.0%\\) have an outlier count")
+    expect_identical(attr(got, "genesWithOutliers"), want$outliers)
+    expect_identical(attr(got, "genesWithReads"), want$expressed)
+  }
+})
+
+test_that("the warning appears when DESeq2's own does", {
+  skip_if_not_installed("DESeq2", "1.54.2")
+  # Later versions no longer replace outliers and look for them in another way.
+  skip_if(packageVersion("DESeq2") >= "1.55", "this version of DESeq2 finds outliers in another way")
+  seen <- 0
+  for (case in list(list("paired", ~ condition), list("paired", ~ pair + condition), list("mixed", ~ condition),
+                    list("cells", ~ cell * drug), list("cells", ~ drug), list("four", ~ condition), list("hump", ~ condition))) {
+    s <- load_study(case[[1]])
+    dds <- suppressMessages(DESeq2::DESeqDataSetFromMatrix(s$counts, s$samples, case[[2]]))
+    theirs <- grep("many outliers", capture_warnings(suppressMessages(DESeq2::DESeq(dds, quiet = TRUE))), value = TRUE)
+    ours <- capture_warnings(got <- suppressMessages(deseq2(dds)))
+    expect_length(ours, length(theirs))
+    if (length(theirs)) {
+      seen <- seen + 1
+      expect_match(theirs, sprintf("has %d of %d non-zero rows", attr(got, "genesWithOutliers"), attr(got, "genesWithReads")))
+    }
+  }
+  expect_gte(seen, 3)
+})
+
 test_that("a measurement can be tested", {
   s <- load_study("mixed")
   expect_same(deseq2(s$counts, s$samples, ~ batch + age), run_original(s, ~ batch + age), 0.004)

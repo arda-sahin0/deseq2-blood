@@ -1,0 +1,10 @@
+study	design	outliers	expressed
+four	condition	0	399
+paired	pair + condition	0	400
+paired	condition	12	400
+mixed	condition	6	400
+hump	condition	11	2970
+cells	cell*drug	7	495
+cells	drug	11	495
+replace_input	condition	65	795
+deseq2_input	condition	6	992

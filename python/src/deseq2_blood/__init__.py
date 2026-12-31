@@ -2,6 +2,7 @@
 import os
 import pathlib
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -63,6 +64,11 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         One row per gene, in the order of `counts`, with the columns of DESeq2's results() plus
         `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. Values that DESeq2 leaves
         out are NaN. `.attrs` holds the size factors and other details of the run.
+
+    Warns
+    -----
+    UserWarning
+        If more than 1% of the genes with reads have an outlier count, as DESeq2 does since version 1.54.2.
     """
     _check_threads(threads)
     values = _check_counts(counts)
@@ -83,6 +89,8 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         "compared": message,
         "size_factors": dict(zip(counts.columns, np.frombuffer(factors).tolist())),
         "genes_refitted": int(info[0]),
+        "genes_with_outliers": int(info[4]),
+        "genes_with_reads": int(info[5]),
         "mean_count_filter": info[1],
         "dispersion_trend": "local" if info[3] else "parametric",
         "test": "Wald" if reduced is None else "LRT",
@@ -91,7 +99,17 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     }
     if shrink:
         result.attrs["prior_scale"] = info[2]
+    _warn_about_outliers(int(info[4]), int(info[5]))
     return result
+
+
+def _warn_about_outliers(outliers, expressed):
+    if expressed and outliers / expressed > 0.01:
+        warnings.warn(
+            f"{outliers} of {expressed} genes with reads ({outliers / expressed:.1%}) have an outlier count; DESeq2 warns "
+            "above 1%. Look for samples that do not fit, for example in a PCA plot (see vst), before relying on these results",
+            stacklevel=3,
+        )
 
 
 def vst(counts, samples=None, design=None, nsub=1000, lengths=None, threads=None):

@@ -68,6 +68,10 @@ leaves out on purpose. `results.attrs["size_factors"]` holds the size factors, a
 `results.attrs["dispersion_trend"]` says `"local"` where DESeq2's usual dispersion curve did not fit and a
 local regression took its place, as in DESeq2.
 
+If more than 1% of the genes with reads have an outlier count, you get a warning, as DESeq2 gives since version
+1.54.2. Often a few samples are behind it, so look at them, for example in a PCA plot (see `vst` below).
+`results.attrs["genes_with_outliers"]` and `results.attrs["genes_with_reads"]` hold the numbers.
+
 ## Salmon and kallisto
 
 ```python

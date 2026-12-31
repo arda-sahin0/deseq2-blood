@@ -1,5 +1,6 @@
 """Checks the Python package against R's saved results, and its handling of bad input."""
 import pathlib
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -117,6 +118,22 @@ def test_cutoffs_match_r():
     for column in ("log2FoldChange", "stat", "pvalue", "padj"):
         np.testing.assert_allclose(got[column], want[column], rtol=1e-4, atol=1e-6)
     assert got.attrs["alpha"] == 0.05 and got.attrs["lfc_threshold"] == 0.5
+
+
+@pytest.mark.parametrize("design, share", [("condition", "12 of 400 genes with reads (3.0%)"), ("pair + condition", None)])
+def test_many_outliers_give_a_warning(paired, design, share):
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        got = deseq2(*paired, design, ("B", "A"))
+    saved = pd.read_csv(DATA.parent / "outliers_r.tsv", sep="\t").set_index(["study", "design"]).loc[("paired", design)]
+    assert got.attrs["genes_with_outliers"] == saved["outliers"]
+    assert got.attrs["genes_with_reads"] == saved["expressed"]
+    if share is None:
+        assert not given
+    else:
+        assert [w.category for w in given] == [UserWarning]
+        assert share in str(given[0].message)
+        assert given[0].filename == __file__
 
 
 def test_samples_are_matched_by_name(paired):

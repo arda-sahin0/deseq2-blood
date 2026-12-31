@@ -60,7 +60,9 @@ Fold changes are still for \code{contrast}.}
 A data frame with one row per gene: \code{baseMean}, \code{log2FoldChange}, \code{lfcSE}, \code{stat}, \code{pvalue},
 \code{padj} and \code{dispersion}, and with \code{shrink} also \code{shrunkLFC} and \code{shrunkSD}. \code{NA} marks values that
 DESeq2 leaves out on purpose. The attributes \code{compared}, \code{sizeFactors}, \code{genesRefitted},
-\code{meanCountFilter}, \code{dispersionTrend}, \code{test}, \code{alpha}, \code{lfcThreshold} and \code{priorScale} describe the run.
+\code{genesWithOutliers}, \code{genesWithReads}, \code{meanCountFilter}, \code{dispersionTrend}, \code{test}, \code{alpha}, \code{lfcThreshold}
+and \code{priorScale} describe the run. There is a warning if more than 1\% of the genes with reads have an
+outlier count, as DESeq2 gives since version 1.54.2.
 }
 \description{
 Runs the standard DESeq2 analysis and returns what \code{results(DESeq(dds))} would give, computed by a

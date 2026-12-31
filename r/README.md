@@ -69,6 +69,10 @@ first. Samples are matched by name when `samples` has row names. Design matrices
 and normalization factors of your own are not supported and stop with an error; the project's main README lists the
 other limits.
 
+If more than 1% of the genes with reads have an outlier count, you get a warning, as DESeq2 gives since version
+1.54.2. Often a few samples are behind it, so look at them, for example in a PCA plot. The attributes
+`genesWithOutliers` and `genesWithReads` of the result hold the numbers.
+
 ## Three or more groups
 
 `reduced` gives a likelihood ratio test, like `DESeq(dds, test = "LRT", reduced = ~ batch)`:

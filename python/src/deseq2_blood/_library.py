@@ -22,7 +22,7 @@ def run(counts, genes, n, texts, shrink, alpha=0.1, minimum=0.0, threads=0, leng
     and comparison (see library.blood). Returns (status, message, info, table, factors); the last two are bytes of
     64-bit floats."""
     return _call("deseq2_run", counts, lengths, genes, n, texts, [["int32", shrink], ["double", alpha], ["double", minimum], ["uint64", threads]],
-                 [genes * COLUMNS, n, 4])
+                 [genes * COLUMNS, n, 6])
 
 
 def vst(counts, genes, n, texts, most, threads=0, lengths=b""):

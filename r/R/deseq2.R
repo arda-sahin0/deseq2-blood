@@ -40,7 +40,9 @@
 #' @return A data frame with one row per gene: `baseMean`, `log2FoldChange`, `lfcSE`, `stat`, `pvalue`,
 #'   `padj` and `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. `NA` marks values that
 #'   DESeq2 leaves out on purpose. The attributes `compared`, `sizeFactors`, `genesRefitted`,
-#'   `meanCountFilter`, `dispersionTrend`, `test`, `alpha`, `lfcThreshold` and `priorScale` describe the run.
+#'   `genesWithOutliers`, `genesWithReads`, `meanCountFilter`, `dispersionTrend`, `test`, `alpha`, `lfcThreshold`
+#'   and `priorScale` describe the run. There is a warning if more than 1% of the genes with reads have an
+#'   outlier count, as DESeq2 gives since version 1.54.2.
 #' @examples
 #' set.seed(1)
 #' mean <- 2^rnorm(1000, 6, 2)
@@ -87,6 +89,8 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   attr(result, "compared") <- out[[2]]
   attr(result, "sizeFactors") <- factors
   attr(result, "genesRefitted") <- as.integer(out[[5]][1])
+  attr(result, "genesWithOutliers") <- as.integer(out[[5]][5])
+  attr(result, "genesWithReads") <- as.integer(out[[5]][6])
   attr(result, "meanCountFilter") <- out[[5]][2]
   local <- out[[5]][4] == 1
   if (local) message(LOCAL)
@@ -95,7 +99,17 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   attr(result, "alpha") <- alpha
   attr(result, "lfcThreshold") <- lfcThreshold
   if (isTRUE(shrink)) attr(result, "priorScale") <- out[[5]][3]
+  warn_about_outliers(out[[5]][5], out[[5]][6])
   result
+}
+
+warn_about_outliers <- function(outliers, expressed) {
+  if (expressed > 0 && outliers / expressed > 0.01) {
+    warning(sprintf("%d of %d genes with reads (%.1f%%) have an outlier count; DESeq2 warns above 1%%. ",
+                    as.integer(outliers), as.integer(expressed), 100 * outliers / expressed),
+            "Look for samples that do not fit, for example in a PCA plot (see ?deseq2_vst), before relying on these results",
+            call. = FALSE)
+  }
 }
 
 #' Put counts on a log2-like scale for plots and clustering

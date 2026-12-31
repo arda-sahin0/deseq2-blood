@@ -82,11 +82,11 @@ static SEXP call_blood(SEXP counts, SEXP lengths, SEXP texts, SEXP shrink, SEXP 
     Input in = read_input(counts, lengths, texts);
     double *rows = (double *) R_alloc(in.genes * COLUMNS, sizeof(double));
     uint8_t message[2001] = {0};
-    SEXP result = PROTECT(make_result(in.genes, COLUMNS, in.n, 4));
+    SEXP result = PROTECT(make_result(in.genes, COLUMNS, in.n, 6));
     int32_t status = deseq2_run(
         in.counts, in.genes * in.n, in.lengths, in.known, in.text[0], in.length[0], in.text[1], in.length[1], in.text[2], in.length[2],
         Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), (uint64_t) Rf_asReal(threads),
-        rows, in.genes * COLUMNS, REAL(VECTOR_ELT(result, 3)), in.n, REAL(VECTOR_ELT(result, 4)), 4, message, 2000);
+        rows, in.genes * COLUMNS, REAL(VECTOR_ELT(result, 3)), in.n, REAL(VECTOR_ELT(result, 4)), 6, message, 2000);
     finish(result, status, message, rows);
     UNPROTECT(1);
     return result;

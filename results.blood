@@ -22,10 +22,19 @@ pub struct Results {
     factors: Vec<f64>,
     /// Genes refitted after replacing outlying counts.
     refitted: u64,
+    /// Genes with an outlying count, replaced or not, as in the warning that DESeq2 1.54.2 gives.
+    outliers: u64,
+    /// Genes that still have reads after the replacement.
+    expressed: u64,
     /// Whether the dispersion trend is a local regression, because the usual curve did not fit.
     local_trend: bool,
     /// Mean count below which genes were left out of the adjustment.
     threshold: f64,
+}
+
+/// Whether DESeq2 1.54.2 would warn that the data have many outliers: in more than 1% of the genes with reads.
+pub fn has_many_outliers(r: Results) -> bool {
+    r.expressed > 0 && r.outliers.to_f64() / r.expressed.to_f64() > 0.01
 }
 
 /// True when at least 3 samples have a larger count than the most outlying one: then the outlier
@@ -96,6 +105,9 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
             if any { flagged.push(gene) }
         }
     }
+    // `flagged` looks at every sample, but stays empty when no group is large enough for replacement.
+    let outliers: u64 = flagged.len()
+    if !replaceable.contains(true) { for w in worst { if w > cutoff { outliers = outliers + 1 } } }
     let refitted: u64 = 0
     if !flagged.is_empty() {
         let sub = deseq2.outliers.replace(c, factors, distances, cutoff, flagged, replaceable)
@@ -129,6 +141,8 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
         }
     }
 
+    let expressed: u64 = 0
+    for m in base_mean { if m > 0.0 { expressed = expressed + 1 } }
     let estimate: Vec<f64> = change.clone()
     let stat: Vec<f64> = Vec.with_capacity<f64>(genes)
     let pvalue: Vec<f64> = Vec.with_capacity<f64>(genes)
@@ -160,6 +174,6 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
     let adjusted = deseq2.adjust.adjust(base_mean, pvalue, alpha)
     Results {
         base_mean, log2_fold_change: move change, se, stat, pvalue, dispersion, estimate, sizes, factors,
-        padj: adjusted.padj.clone(), refitted, local_trend: trend.local.is_some(), threshold: adjusted.threshold,
+        padj: adjusted.padj.clone(), refitted, outliers, expressed, local_trend: trend.local.is_some(), threshold: adjusted.threshold,
     }
 }

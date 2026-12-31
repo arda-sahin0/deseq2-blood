@@ -276,6 +276,11 @@ pub fn main() fails {
             if r.local_trend {
                 std.sys.Stdio.eprintln("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
             }
+            if deseq2.results.has_many_outliers(r) {
+                let share: f64 = std.f64.round(1000.0 * r.outliers.to_f64() / r.expressed.to_f64()) / 10.0
+                std.sys.Stdio.eprintln("warning: ${r.outliers} of ${r.expressed} genes with reads ($share%) have an outlier count; DESeq2 warns above 1%.")
+                std.sys.Stdio.eprintln("Look for samples that do not fit, for example in a PCA plot (see --vst), before relying on these results.")
+            }
             out.push("gene\tbaseMean\tlog2FoldChange\tlfcSE\tstat\tpvalue\tpadj\tdispersion")
             let shrunk: Option<deseq2.shrink.Shrunk> = if shrink { .Some(deseq2.shrink.run(counts, design, r, threads)) } else { .None }
             if shrunk is .Some(s) {

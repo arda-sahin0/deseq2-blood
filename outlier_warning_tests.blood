@@ -1,0 +1,44 @@
+// Checks when the analysis warns about many outliers, against counts saved from R's DESeq2 (see
+// tools/save_outlier_counts.sh).
+namespace deseq2.outlier_warning_checks
+
+test "genes with outliers are counted as in DESeq2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lines = std.sys.Fs.read_text("testdata/outliers_r.tsv")?.lines()
+        let checked: u64 = 0
+        let warned: u64 = 0
+        for i in 1..lines.len() {
+            if lines[i].is_empty() { continue }
+            let want = lines[i].split("\t")
+            let base: str = if want[0].ends_with("_input") { "testdata/${want[0]}" } else { "testdata/designs/${want[0]}" }
+            let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("$base.tsv")?)?
+            let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("${base.replace("_input", "")}_samples.tsv")?, c.samples, want[1])?
+            let r = deseq2.results.run(c, d)?
+            let outliers: u64 = std.num.parse_u64(want[2])?
+            let expressed: u64 = std.num.parse_u64(want[3])?
+            assert r.outliers == outliers
+            assert r.expressed == expressed
+            assert deseq2.results.has_many_outliers(r) == (100 * outliers > expressed)
+            checked = checked + 1
+            if deseq2.results.has_many_outliers(r) { warned = warned + 1 }
+        }
+        assert checked == 9
+        assert warned == 5
+    }
+}
+
+test "exactly 1% is not many outliers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/four.tsv")?)?
+        let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/four_samples.tsv")?, c.samples, "condition")?
+        let r = deseq2.results.run(c, d)?
+        r.outliers = 4
+        r.expressed = 400
+        assert !deseq2.results.has_many_outliers(r)
+        r.expressed = 399
+        assert deseq2.results.has_many_outliers(r)
+        r.outliers = 0
+        r.expressed = 0
+        assert !deseq2.results.has_many_outliers(r)
+    }
+}

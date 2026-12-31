@@ -35,8 +35,9 @@ fn read(counts: [u64], lengths: [f64], sample_text: str) -> deseq2.counts.Counts
 /// `alpha` and `minimum` are the cutoffs of `results.run_with`; DESeq2's defaults are 0.1 and 0. `threads`
 /// is how many to use, 0 for one per processor.
 /// Fills `table` gene by gene (NaN where R has NA), `factors` with the size factors and `info` with
-/// the number of refitted genes, the mean count filter, the prior scale, and 1 if the dispersion trend
-/// is a local regression instead of the usual curve. Returns what was compared.
+/// the number of refitted genes, the mean count filter, the prior scale, 1 if the dispersion trend
+/// is a local regression instead of the usual curve, the number of genes with outlying counts and the
+/// number with reads. Returns what was compared.
 fn analyse(
     counts: [u64], lengths: [f64], samples: [u8], formula: [u8], comparison: [u8], shrink: bool, alpha: f64, minimum: f64, threads: u64,
     mut table: [f64], mut factors: [f64], mut info: [f64],
@@ -45,7 +46,7 @@ fn analyse(
     let c = read(counts, lengths, sample_text)?
     let n: u64 = c.samples.len()
     let genes: u64 = c.genes.len()
-    if n != factors.len() || info.len() != 4 || table.len() != genes * COLUMNS { fail Refused { reason: "array sizes do not fit together" } }
+    if n != factors.len() || info.len() != 6 || table.len() != genes * COLUMNS { fail Refused { reason: "array sizes do not fit together" } }
     let columns_used: str = text(formula)?
     let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
         group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
@@ -104,6 +105,8 @@ fn analyse(
     info[1] = r.threshold
     info[2] = std.f64.NAN
     info[3] = if r.local_trend { 1.0 } else { 0.0 }
+    info[4] = r.outliers.to_f64()
+    info[5] = r.expressed.to_f64()
     if shrink {
         let s = deseq2.shrink.run(c, d, r, threads)
         info[2] = s.scale
