@@ -1,12 +1,12 @@
 # Builds, tests and compares the Python package on each system, and the R package on all but Linux arm64. A tag
-# such as v0.3.0 also publishes the packages.
+# such as v0.4.0 also publishes the packages.
 name: Packages
 
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main, native-r]
+    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -201,3 +201,45 @@ jobs:
           for file in made/*.whl; do case "$file" in *"-${GITHUB_REF_NAME#v}-"*) ;; *) echo "$file is not $GITHUB_REF_NAME"; exit 1 ;; esac; done
           gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.url | xargs gh api --jq .message > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md made/*.whl made/*.tar.gz made/*.zip made/*.tgz
+
+  published:
+    name: Install as the README says (${{ matrix.name }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86-64, runner: ubuntu-24.04, wheel: manylinux_2_34_x86_64 }
+          - { name: Linux arm64, runner: ubuntu-24.04-arm, wheel: manylinux_2_34_aarch64 }
+          - { name: Mac arm64, runner: macos-15, wheel: macosx_15_0_arm64, r: tgz }
+          - { name: Windows x86-64, runner: windows-2025, wheel: win_amd64, r: zip }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install and test the Python package
+        run: |
+          set -eu
+          grep -E '^pip install .*${{ matrix.wheel }}\.whl$' README.md > install.sh; cat install.sh; test "$(wc -l < install.sh)" -eq 1
+          python -m pip install -q pytest; sh install.sh
+          python -m pytest -q python/tests 2>&1 | tail -15
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
+        if: matrix.r
+        with:
+          install-macos-utils: "false"
+      - name: Install and test the R package
+        if: matrix.r
+        run: |
+          set -eu
+          grep -E '^install\.packages.*\.${{ matrix.r }}"' README.md > install.R; cat install.R; test "$(wc -l < install.R)" -eq 1
+          Rscript install.R
+          Rscript tools/install_r_test_tools.R > installed.txt 2>&1 || { tail -40 installed.txt; exit 1; }
+          cd r/tests/testthat; Rscript ../../../tools/test_r.R

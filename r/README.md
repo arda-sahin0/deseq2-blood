@@ -14,11 +14,28 @@ It is an unofficial, early version. Do not use it for research yet.
 
 ## Install
 
-In R on Linux x86-64 (or in WSL), with a C compiler:
+Run one of these in R. On Windows and Mac you need no build tools.
+
+Windows (Intel or AMD), with R 4.5 or 4.6:
 
 ```r
-install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2blood_0.3.0.tar.gz", repos = NULL)
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".zip"), repos = NULL)
 ```
+
+Mac with Apple silicon, macOS 15 or later, with R 4.5 or 4.6 from CRAN:
+
+```r
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".tgz"), repos = NULL)
+```
+
+Linux (Intel or AMD) or WSL, such as Ubuntu 22.04 or later, with R 4.1 or later and a C compiler:
+
+```r
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0.tar.gz", repos = NULL)
+```
+
+Packages for Windows and Mac are made for one version of R, and the first two commands pick the right one. For other
+versions of R, build it from the source code (see below).
 
 ## Use
 
@@ -99,14 +116,22 @@ the order of the samples, none did. The significant genes were the same either w
 
 ## Build and test
 
-To build it from the source code you need Linux x86-64 (or WSL), R 4.1 or later with a C compiler, Blood 0.0.28 and Clang. From the project
-folder:
+To build it from the source code you need Linux, a Mac with Apple silicon or Windows, R 4.1 or later with a C compiler
+(Rtools on Windows, where you run these in Git Bash), Blood 0.0.28 and Clang. `BLOOD` says where Blood is, if not in
+`~/.blood/bin`. From the project folder:
 
 ```sh
 sh tools/build_r.sh
 R CMD INSTALL --preclean --clean r
 Rscript -e 'testthat::test_local("r", load_package = "installed")'
 ```
+
+On Windows and Mac, replace the last two lines with `sh tools/package_r.sh made-r`. It makes a package for your version
+of R in the folder `made-r`, and tests it, which needs testthat. Install that file with
+`install.packages("made-r/...", repos = NULL)`.
+
+GitHub tests the package on Linux, Windows and Mac. On the last two it is also compared with DESeq2 1.50.2 and 1.54.2,
+the versions for R 4.5 and 4.6.
 
 `R CMD check` gives two warnings: the package contains a compiled library, and that library can call
 `_exit` and `printf`, which come with Blood's runtime. Both would need sorting out before submitting
