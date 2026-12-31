@@ -1,4 +1,5 @@
-# Builds, tests and compares the Python package on each system. A tag such as v0.2.0 also publishes the packages.
+# Builds, tests and compares the Python package on each system, and the R package on Linux x86-64. A tag such as
+# v0.3.0 also publishes the packages.
 name: Packages
 
 on:
@@ -98,6 +99,24 @@ jobs:
           python bench/make_input.py tables/simulated 20000 24
           python bench/systems.py run tables "results/${{ matrix.name }}"
 
+      - name: Build, install and test the R package
+        if: matrix.name == 'Linux x86-64'
+        run: |
+          set -eu
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -qy --no-install-recommends r-base-dev r-cran-testthat > /dev/null
+          sh tools/build_r.sh
+          mkdir made-r library; cp -r r made-r/deseq2blood; chmod -R u=rwX,go=rX made-r/deseq2blood
+          cd made-r; R CMD build --no-build-vignettes deseq2blood; rm -r deseq2blood; ls -la; tar tzf ./*.tar.gz
+          cd ..; R CMD INSTALL -l library made-r/*.tar.gz
+          cd r/tests/testthat
+          R_LIBS="$GITHUB_WORKSPACE/library" Rscript -e 'library(testthat); library(deseq2blood); test_dir(".", reporter = "summary", stop_on_failure = TRUE)'
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'Linux x86-64'
+        with:
+          name: package R
+          path: made-r/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: package ${{ matrix.name }}
@@ -147,7 +166,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls made; test "$(ls made/*.whl | wc -l)" = 4
+          ls made; test "$(ls made/*.whl | wc -l)" = 4; test "$(ls made/*.tar.gz)" = "made/deseq2blood_${GITHUB_REF_NAME#v}.tar.gz"
           for file in made/*.whl; do case "$file" in *"-${GITHUB_REF_NAME#v}-"*) ;; *) echo "$file is not $GITHUB_REF_NAME"; exit 1 ;; esac; done
           gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.url | xargs gh api --jq .message > notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md made/*.whl
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md made/*.whl made/*.tar.gz

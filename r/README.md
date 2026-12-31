@@ -17,7 +17,7 @@ It is an unofficial, early version. Do not use it for research yet.
 In R on Linux x86-64 (or in WSL), with a C compiler:
 
 ```r
-install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2blood_0.1.0.tar.gz", repos = NULL)
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2blood_0.3.0.tar.gz", repos = NULL)
 ```
 
 ## Use
@@ -29,8 +29,7 @@ formula and a contrast. If you already have a `DESeqDataSet`, pass it instead:
 res <- deseq2(dds)   # like results(DESeq(dds))
 ```
 
-For Salmon or kallisto results, pass what tximport returns (this is newer than release 0.1.0, so it needs a build
-from the source code for now):
+For Salmon or kallisto results, pass what tximport returns:
 
 ```r
 txi <- tximport::tximport(files, type = "salmon", tx2gene = tx2gene)
@@ -65,8 +64,8 @@ A `DESeqDataSet` that was already tested this way still needs `reduced` again; o
 
 ## PCA, heatmaps and clustering
 
-`deseq2_vst()` gives the matrix that `assay(vst(dds))` gives in DESeq2. It is newer than release 0.1.0, and has its own
-name so that it does not hide DESeq2's `vst()`:
+`deseq2_vst()` gives the matrix that `assay(vst(dds))` gives in DESeq2. It has its own name
+so that it does not hide DESeq2's `vst()`:
 
 ```r
 stable <- deseq2_vst(counts)                                    # does not know the groups

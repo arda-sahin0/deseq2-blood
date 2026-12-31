@@ -33,7 +33,7 @@ neither Blood nor Clang. [python/README.md](python/README.md) and [r/README.md](
 install them. The Python package runs on Windows, on Macs with Apple silicon, and on Linux; the R package runs on
 Linux x86-64. The rest of this page is about the source code and the command line.
 
-GitHub builds and tests the library on all of these systems after every change to `main`
+GitHub builds and tests the library on all of these systems, and the R package on Linux x86-64, after every change to `main`
 ([.github/workflows/packages.yml](.github/workflows/packages.yml)), and stops if any of them gives a different list of
 significant genes. On Bottomly, airway and a simulated study of 20,000 genes, every number was the same on all of them.
 

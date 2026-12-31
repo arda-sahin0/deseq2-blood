@@ -9,7 +9,7 @@ import pandas as pd
 from . import _library
 
 __all__ = ["deseq2", "read_transcripts", "vst"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 

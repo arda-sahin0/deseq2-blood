@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deseq2-blood"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fast DESeq2 differential expression analysis for pandas count tables"
 readme = "README.md"
 license = "LGPL-3.0-or-later"
