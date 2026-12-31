@@ -126,7 +126,9 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           set -eu
-          Rscript -e 'install.packages("testthat", quiet = TRUE)' 2>&1 | tail -3
+          Rscript -e 'options(repos = c(CRAN = "https://cloud.r-project.org"), pkgType = "binary")
+              install.packages(c("testthat", "BiocManager"), quiet = TRUE)
+              BiocManager::install("DESeq2", ask = FALSE, update = FALSE, quiet = TRUE)' > installed.txt 2>&1 || tail -40 installed.txt
           sh tools/package_r.sh made-r; ls -la made-r
 
       - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a  # v2.14.1
@@ -138,7 +140,9 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           set -eu
-          Rscript -e 'install.packages("testthat", quiet = TRUE)' 2>&1 | tail -3
+          Rscript -e 'options(repos = c(CRAN = "https://cloud.r-project.org"), pkgType = "binary")
+              install.packages(c("testthat", "BiocManager"), quiet = TRUE)
+              BiocManager::install("DESeq2", ask = FALSE, update = FALSE, quiet = TRUE)' > installed.txt 2>&1 || tail -40 installed.txt
           sh tools/package_r.sh made-r; ls -la made-r
 
       - uses: actions/upload-artifact@v4
