@@ -1,7 +1,7 @@
 Package: deseq2blood
 Title: Fast DESeq2 Differential Expression Analysis
 Version: 0.1.0
-Authors@R: person("deseq2-blood", "contributors", role = c("aut", "cre"), email = "noreply@example.com")
+Authors@R: person("Arda", "Sahin", role = c("aut", "cre"), email = "ardasahin2512@gmail.com")
 Description: Runs the standard DESeq2 analysis (size factors, dispersions, Wald
     test, outlier handling, independent filtering and fold change shrinkage)
     with a compiled port of DESeq2 written in Blood. Takes the same count
