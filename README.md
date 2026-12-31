@@ -24,6 +24,13 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
+## Install
+
+The [releases page](https://github.com/arda-sahin0/deseq2-blood/releases) has ready-made packages, which need
+neither Blood nor Clang. [python/README.md](python/README.md) and [r/README.md](r/README.md) show how to
+install them. They run on Linux x86-64 with glibc 2.34 or newer (Ubuntu 22.04 or later); the Python package also
+runs on Windows through WSL. The rest of this page is about the source code and the command line.
+
 ## Run the tests
 
 In Ubuntu (WSL), from this folder:
@@ -263,4 +270,5 @@ Kwame Forbes, Simon Anders and Wolfgang Huber, which has the same license. This 
 another language, and not their work: please do not report its problems to them.
 
 The full text is in [COPYING.LESSER](COPYING.LESSER), which adds permissions to the GPL version 3 in
-[COPYING](COPYING). There is no warranty.
+[COPYING](COPYING). There is no warranty. The ready-made packages also contain parts of Blood, whose notices
+are in [BLOOD-NOTICES.txt](BLOOD-NOTICES.txt).

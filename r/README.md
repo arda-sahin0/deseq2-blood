@@ -10,6 +10,18 @@ res <- deseq2(counts, samples, ~ batch + condition,
 head(res[order(res$padj), ])
 ```
 
+It is an unofficial, early version. Do not use it for research yet.
+
+## Install
+
+In R on Linux x86-64 (or in WSL), with a C compiler:
+
+```r
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2blood_0.1.0.tar.gz", repos = NULL)
+```
+
+## Use
+
 It takes the same inputs as DESeq2: a count matrix with genes as rows, a data frame of samples, a design
 formula and a contrast. If you already have a `DESeqDataSet`, pass it instead:
 
@@ -61,9 +73,9 @@ different order, because its search stops a little early. This port finds the ex
 study, 38 genes' fold changes differed by more than 0.1% (at most 3%) for this reason; with batches in
 the order of the samples, none did. The significant genes were the same either way.
 
-## Build, install and test
+## Build and test
 
-Needs Linux x86-64 (or WSL), R 4.1 or later with a C compiler, Blood 0.0.28 and Clang. From the project
+To build it from the source code you need Linux x86-64 (or WSL), R 4.1 or later with a C compiler, Blood 0.0.28 and Clang. From the project
 folder:
 
 ```sh
@@ -75,3 +87,10 @@ Rscript -e 'testthat::test_local("r", load_package = "installed")'
 `R CMD check` gives two warnings: the package contains a compiled library, and that library can call
 `_exit` and `printf`, which come with Blood's runtime. Both would need sorting out before submitting
 the package to CRAN or Bioconductor.
+
+## License
+
+LGPL 3 or later. This is a modified version of DESeq2 1.46.0, by Michael Love, Constantin Ahlmann-Eltze, Kwame
+Forbes, Simon Anders and Wolfgang Huber, rewritten in another language; they have no part in it. The source is
+at https://github.com/arda-sahin0/deseq2-blood. The compiled library also contains parts of Blood; see
+`BLOOD-NOTICES.txt`.

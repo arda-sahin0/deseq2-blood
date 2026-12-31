@@ -13,6 +13,24 @@ results = deseq2(counts, samples, "batch + condition", compare=("treated", "cont
 results.sort_values("padj").head(20)
 ```
 
+It is an unofficial, early version. Do not use it for research yet.
+
+## Install
+
+On Windows (with WSL):
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2_blood-0.1.0-py3-none-win_amd64.whl
+```
+
+On Linux:
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2_blood-0.1.0-py3-none-manylinux_2_34_x86_64.whl
+```
+
+## Arguments
+
 - **counts:** raw whole-number counts, not normalised ones. If your samples are the rows, pass `counts.T`.
 - **samples:** matched to the count columns by name, so the order does not matter.
 - **design:** the columns to account for; the last one is compared. Columns are categories, also when
@@ -54,7 +72,7 @@ the other do not show that. With three interacting columns, `within` and `betwee
   by itself. If that is not your default distribution, set `DESEQ2_BLOOD_WSL` to its name.
 - macOS is not supported yet.
 
-## Build, install and test
+## Build and test
 
 The compiled library is not in Git. In Linux or WSL, with Blood 0.0.28 and Clang, from the project folder:
 
@@ -70,3 +88,10 @@ pytest python/tests
 ```
 
 The project's main README lists what the port can and cannot do.
+
+## License
+
+LGPL 3 or later. This is a modified version of DESeq2 1.46.0, by Michael Love, Constantin Ahlmann-Eltze, Kwame
+Forbes, Simon Anders and Wolfgang Huber, rewritten in another language; they have no part in it. The source is
+at https://github.com/arda-sahin0/deseq2-blood. The compiled library also contains parts of Blood; see
+`BLOOD-NOTICES.txt`.
