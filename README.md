@@ -2,7 +2,47 @@
 
 An unofficial, early port of the R package DESeq2 to the Blood language. Do not use it for research yet.
 
-Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile this code.
+## Install
+
+You need neither Blood nor Clang for these ready-made packages.
+
+### Python 3.10 or later
+
+Windows (Intel or AMD):
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2_blood-0.3.0-py3-none-win_amd64.whl
+```
+
+Mac with Apple silicon, macOS 15 or later:
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2_blood-0.3.0-py3-none-macosx_15_0_arm64.whl
+```
+
+Linux (Intel or AMD), such as Ubuntu 22.04 or later:
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2_blood-0.3.0-py3-none-manylinux_2_34_x86_64.whl
+```
+
+Linux (ARM), such as Ubuntu 22.04 or later:
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2_blood-0.3.0-py3-none-manylinux_2_34_aarch64.whl
+```
+
+### R 4.1 or later
+
+Linux (Intel or AMD) or WSL, such as Ubuntu 22.04 or later, with a C compiler. In R:
+
+```r
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.3.0/deseq2blood_0.3.0.tar.gz", repos = NULL)
+```
+
+The [Python guide](python/README.md) and the [R guide](r/README.md) show how to use them. All versions are on the
+[releases page](https://github.com/arda-sahin0/deseq2-blood/releases). The rest of this page is about the source code
+and the command line.
 
 ## Status
 
@@ -26,18 +66,13 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 | Speed comparison with R | Done, see below |
 | Reference results from R's DESeq2 for every stage | Saved in `testdata/deseq2/` |
 
-## Install
-
-The [releases page](https://github.com/arda-sahin0/deseq2-blood/releases) has ready-made packages, which need
-neither Blood nor Clang. [python/README.md](python/README.md) and [r/README.md](r/README.md) show how to
-install them. The Python package runs on Windows, on Macs with Apple silicon, and on Linux; the R package runs on
-Linux x86-64. The rest of this page is about the source code and the command line.
-
-GitHub builds and tests the library on all of these systems, and the R package on Linux x86-64, after every change to `main`
+GitHub builds and tests the library on all the systems above, and the R package on Linux x86-64, after every change to `main`
 ([.github/workflows/packages.yml](.github/workflows/packages.yml)), and stops if any of them gives a different list of
 significant genes. On Bottomly, airway and a simulated study of 20,000 genes, every number was the same on all of them.
 
 ## Run the tests
+
+Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile this code.
 
 In Ubuntu (WSL), from this folder:
 
