@@ -33,7 +33,7 @@ struct NotParametric {}
 /// `local` of log dispersion on log mean. `spread` is the robust variance of the log residuals.
 pub struct Trend { asympt: f64, extra: f64, local: Option<deseq2.local_curve.Curve>, fitted: Vec<f64>, spread: f64 }
 
-fn Trend.at(t: Trend, mean: f64) -> f64 {
+pub fn Trend.at(t: Trend, mean: f64) -> f64 {
     if t.local is .Some(curve) { std.f64.exp(curve.at(std.f64.ln(mean))) } else { t.asympt + t.extra / mean }
 }
 

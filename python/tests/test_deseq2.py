@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from deseq2_blood import deseq2, read_transcripts
+from deseq2_blood import deseq2, read_transcripts, vst
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "testdata/designs"
 MIXED = "batch + number(age) + condition"
@@ -296,3 +296,50 @@ def test_bad_transcript_input_is_explained(quants, tmp_path):
     for wrong, problem in ((lengths.iloc[::-1], "same order"), (lengths * 0, "above zero"), (lengths * np.nan, "above zero")):
         with pytest.raises(ValueError, match=problem):
             deseq2(counts, samples, "condition", ("trt", "ctl"), lengths=wrong)
+
+
+def test_vst_matches_r(quants):
+    def check(got, path):
+        want = pd.read_csv(path, sep="\t", index_col=0)
+        assert list(got.index) == list(want.index) and list(got.columns) == list(want.columns)
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-6)
+
+    counts, samples = load("mixed")
+    got = vst(counts, samples.iloc[::-1], "batch + condition", nsub=200)
+    check(got, DATA / "mixed_vst_r.tsv")
+    assert (got.attrs["genes_used"], got.attrs["dispersion_trend"]) == (200, "parametric")
+    counts, _ = load("few")
+    got = vst(counts)
+    check(got, DATA / "few_vst_r.tsv")
+    assert (got.attrs["genes_used"], got.attrs["dispersion_trend"]) == (len(counts), "local")
+    gene, sample = np.indices(counts.shape)
+    lengths = pd.DataFrame(1000 + 100 * ((gene * 7 + sample * 3) % 11), counts.index, counts.columns)
+    check(vst(counts, lengths=lengths, nsub=None, threads=1), DATA / "few_lengths_vst_r.tsv")
+    files, _ = quants
+    counts, lengths = read_transcripts(files, QUANTS / "transcripts.tsv", ignore_version=True)
+    check(vst(counts, lengths=lengths, nsub=None), QUANTS / "r_vst.tsv")
+
+
+def test_vst_does_not_need_a_comparison(paired):
+    # Designs whose effects `deseq2` would ask about are fine here.
+    counts, samples = load("cells")
+    a = vst(counts, samples, "cell*drug", nsub=None)
+    b = vst(counts, samples, "drug + cell + cell:drug", nsub=None)
+    np.testing.assert_allclose(a, b, atol=1e-6)
+    assert not np.allclose(a, vst(counts, nsub=None), atol=1e-6)
+
+
+def test_bad_vst_input_is_explained(paired):
+    counts, samples = paired
+    for arguments, reason in [
+        (dict(samples=samples), "both samples and design"),
+        (dict(nsub=1), "nsub"),
+        (dict(threads=0), "threads"),
+        (dict(samples=samples, design="nothing"), "no column called 'nothing'"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            vst(counts, **arguments)
+    with pytest.raises(ValueError, match="at least two samples"):
+        vst(counts.iloc[:, :1])
+    with pytest.raises(ValueError, match="whole numbers"):
+        vst(counts / 2)

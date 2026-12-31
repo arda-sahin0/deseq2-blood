@@ -21,20 +21,31 @@ def run(counts, genes, n, texts, shrink, alpha=0.1, minimum=0.0, threads=0, leng
     """`counts` is a bytearray of unsigned 64-bit integers; `lengths` is empty or one of as many 64-bit floats; `texts` holds the sample table, design
     and comparison (see library.blood). Returns (status, message, info, table, factors); the last two are bytes of
     64-bit floats."""
+    return _call("deseq2_run", counts, lengths, genes, n, texts, [["int32", shrink], ["double", alpha], ["double", minimum], ["uint64", threads]],
+                 [genes * COLUMNS, n, 4])
+
+
+def vst(counts, genes, n, texts, most, threads=0, lengths=b""):
+    """Like `run`, for the variance stabilizing transformation. In place of the table it returns one value per count."""
+    return _call("deseq2_vst", counts, lengths, genes, n, texts, [["uint64", most], ["uint64", threads]], [genes * n, n, 2])
+
+
+def _call(function, counts, lengths, genes, n, texts, options, sizes):
+    """`options` are the numbers that follow the texts, and `sizes` the lengths of the arrays to fill: the results, the
+    size factors and the details."""
+    request = {"function": function, "genes": genes, "n": n, "texts": texts, "options": options, "sizes": sizes}
     if (HERE / NAME).exists():
-        return _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads, lengths)
+        return _load_and_call(counts, lengths, **request)
     if sys.platform == "win32":
-        return _run_in_wsl(counts, genes, n, texts, shrink, alpha, minimum, threads, lengths)
+        return _call_in_wsl(counts, lengths, request)
     raise RuntimeError(f"this copy of deseq2_blood has no {NAME}, so it cannot run on this system")
 
 
-def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads, lengths):
+def _load_and_call(counts, lengths, function, genes, n, texts, options, sizes):
     library = ctypes.CDLL(str(HERE / NAME))
     library.blood_last_trap_msg.restype = ctypes.c_char_p
     library.blood_thread_enter()
-    table = (ctypes.c_double * (genes * COLUMNS))()
-    factors = (ctypes.c_double * n)()
-    info = (ctypes.c_double * 4)()
+    table, factors, info = ((ctypes.c_double * size)() for size in sizes)
     message = (ctypes.c_uint8 * 2000)()
     arguments = [(ctypes.c_uint64 * (genes * n)).from_buffer(counts), ctypes.c_size_t(genes * n)]
     known = len(lengths) // 8
@@ -42,10 +53,10 @@ def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads, leng
     for text in texts:
         data = text.encode()
         arguments += [ctypes.c_char_p(data), ctypes.c_size_t(len(data))]
-    arguments += [ctypes.c_int32(shrink), ctypes.c_double(alpha), ctypes.c_double(minimum), ctypes.c_uint64(threads)]
+    arguments += [getattr(ctypes, "c_" + kind)(value) for kind, value in options]
     for output in (table, factors, info, message):
         arguments += [output, ctypes.c_size_t(len(output))]
-    status = library.deseq2_run(*arguments)
+    status = getattr(library, function)(*arguments)
     if status == 0:
         said = (library.blood_last_trap_msg() or b"").decode(errors="replace")
     else:
@@ -53,22 +64,21 @@ def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads, leng
     return status, said, list(info), bytes(table), bytes(factors)
 
 
-def _run_in_wsl(counts, genes, n, texts, shrink, alpha, minimum, threads, lengths):
+def _call_in_wsl(counts, lengths, request):
     command = ["wsl.exe"]
     if os.environ.get("DESEQ2_BLOOD_WSL"):
         command += ["--distribution", os.environ["DESEQ2_BLOOD_WSL"]]
     command += ["--cd", str(HERE), "--exec", "python3", "-I", "_library.py"]
-    request = json.dumps({"genes": genes, "n": n, "texts": texts, "shrink": shrink, "alpha": alpha, "minimum": minimum, "threads": threads}).encode() + b"\n"
     try:
         done = subprocess.run(
-            command, input=request + counts + lengths, capture_output=True,
+            command, input=json.dumps(request).encode() + b"\n" + counts + lengths, capture_output=True,
             env={**os.environ, "WSL_UTF8": "1"}, creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except FileNotFoundError:
         raise RuntimeError("on Windows, deseq2_blood needs WSL (Windows Subsystem for Linux)") from None
     head, _, body = done.stdout.partition(b"\n")
-    table = genes * COLUMNS * 8
-    if done.returncode != 0 or len(body) != table + n * 8:
+    table, factors = (size * 8 for size in request["sizes"][:2])
+    if done.returncode != 0 or len(body) != table + factors:
         said = (done.stderr or done.stdout).decode(errors="replace").strip()
         raise RuntimeError(
             "the helper in WSL failed. It needs a Linux distribution with python3 "
@@ -82,11 +92,7 @@ def _serve():
     request = json.loads(sys.stdin.buffer.readline())
     data = bytearray(sys.stdin.buffer.read())
     size = request["genes"] * request["n"] * 8
-    counts, lengths = data[:size], data[size:]
-    status, message, info, table, factors = _load_and_run(
-        counts, request["genes"], request["n"], request["texts"], request["shrink"],
-        request["alpha"], request["minimum"], request["threads"], lengths
-    )
+    status, message, info, table, factors = _load_and_call(data[:size], data[size:], **request)
     sys.stdout.buffer.write(json.dumps([status, message, info]).encode() + b"\n" + table + factors)
 
 

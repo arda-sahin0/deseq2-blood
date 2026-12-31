@@ -8,7 +8,7 @@ import pandas as pd
 
 from . import _library
 
-__all__ = ["deseq2", "read_transcripts"]
+__all__ = ["deseq2", "read_transcripts", "vst"]
 __version__ = "0.2.0"
 
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
@@ -64,8 +64,7 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
         `dispersion`, and with `shrink` also `shrunkLFC` and `shrunkSD`. Values that DESeq2 leaves
         out are NaN. `.attrs` holds the size factors and other details of the run.
     """
-    if threads is not None and (isinstance(threads, bool) or int(threads) != threads or threads < 1):
-        raise ValueError("threads must be a whole number of 1 or more")
+    _check_threads(threads)
     values = _check_counts(counts)
     known = b"" if lengths is None else _check_lengths(lengths, counts)
     texts = _describe(counts, samples, design, compare, within, between, reduced)
@@ -92,6 +91,60 @@ def deseq2(counts, samples, design, compare=None, shrink=False, alpha=0.1, lfc_t
     }
     if shrink:
         result.attrs["prior_scale"] = info[2]
+    return result
+
+
+def vst(counts, samples=None, design=None, nsub=1000, lengths=None, threads=None):
+    """Put counts on a log2-like scale for PCA, heatmaps and clustering, like DESeq2's vst().
+
+    The samples are normalised, and genes with few reads no longer vary more than others only by chance. Use
+    the result for plots, not as input for `deseq2`.
+
+    Parameters
+    ----------
+    counts : DataFrame
+        Raw read counts, as for `deseq2`.
+    samples, design : DataFrame and str
+        Leave these out for a transformation that does not know the groups, which suits quality checks
+        (`blind=True` in DESeq2). Give both, as for `deseq2`, if the groups differ in many genes: their differences
+        are then not mistaken for noise (`blind=False`).
+    nsub : int
+        How many genes to take the dispersion trend from. If fewer have a mean count above 5, or with None, all
+        genes are used, like DESeq2's varianceStabilizingTransformation().
+    lengths : DataFrame
+        Average transcript lengths from `read_transcripts`, to correct for.
+    threads : int
+        How many processor threads to use: all available ones if left out. The results are the same.
+
+    Returns
+    -------
+    DataFrame
+        One value per gene and sample, laid out like `counts`. `.attrs` holds the size factors, how many genes
+        the dispersion trend came from, and its kind.
+    """
+    _check_threads(threads)
+    if nsub is not None and (isinstance(nsub, bool) or int(nsub) != nsub or nsub < 2):
+        raise ValueError("nsub must be a whole number of 2 or more, or None for all genes")
+    if (samples is None) != (design is None):
+        raise ValueError("give both samples and design, or neither")
+    values = _check_counts(counts)
+    known = b"" if lengths is None else _check_lengths(lengths, counts)
+    if design is None:
+        texts = ["sample\n" + "".join(f"{i}\n" for i in range(counts.shape[1])), "", ""]
+    else:
+        texts = _describe(counts, samples, design, comparing=False)
+    status, message, info, numbers, factors = _library.vst(
+        bytearray(values.tobytes()), *values.shape, texts, int(nsub or 0), int(threads or 0), known)
+    if status == _library.REFUSED:
+        raise ValueError(message)
+    if status != 1:
+        raise RuntimeError(f"the DESeq2 library failed: {message}")
+    result = pd.DataFrame(np.frombuffer(numbers).reshape(values.shape).copy(), index=counts.index, columns=counts.columns)
+    result.attrs = {
+        "size_factors": dict(zip(counts.columns, np.frombuffer(factors).tolist())),
+        "genes_used": int(info[0]),
+        "dispersion_trend": "local" if info[1] else "parametric",
+    }
     return result
 
 
@@ -185,6 +238,11 @@ def _read_estimates(path):
     raise ValueError(f"{os.fspath(path)} does not look like Salmon's quant.sf or kallisto's abundance.tsv")
 
 
+def _check_threads(threads):
+    if threads is not None and (isinstance(threads, bool) or int(threads) != threads or threads < 1):
+        raise ValueError("threads must be a whole number of 1 or more")
+
+
 def _check_lengths(lengths, counts):
     if not isinstance(lengths, pd.DataFrame):
         raise TypeError("lengths must be a pandas DataFrame with the same rows and columns as counts")
@@ -214,9 +272,9 @@ def _check_counts(counts):
     return values.astype("<u8", order="C")
 
 
-def _describe(counts, samples, design, compare, within, between, reduced):
+def _describe(counts, samples, design, compare=None, within=None, between=None, reduced=None, comparing=True):
     """The sample table as text in the order of the count columns, the design, and the comparison (see
-    library.blood)."""
+    library.blood), which is empty unless `comparing`."""
     if not isinstance(samples, pd.DataFrame):
         raise TypeError("samples must be a pandas DataFrame with the sample names as index")
     if not samples.index.is_unique:
@@ -249,7 +307,9 @@ def _describe(counts, samples, design, compare, within, between, reduced):
     partners = dict.fromkeys(n for n in columns if n != last and any(
         {_bare(p) for p in parts[::2]} >= {n, last} for parts in terms))
     lines = []
-    if numbers[last]:
+    if not comparing:
+        partners = {}
+    elif numbers[last]:
         if compare is not None:
             raise ValueError(f"leave out compare: {last!r} is a measurement, and its fold change is per unit")
     else:

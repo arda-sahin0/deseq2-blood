@@ -63,6 +63,20 @@ deseq2(counts, samples, ~ batch + condition, reduced = ~ batch)   # does conditi
 
 A `DESeqDataSet` that was already tested this way still needs `reduced` again; otherwise you get the Wald test.
 
+## PCA, heatmaps and clustering
+
+`deseq2_vst()` gives the matrix that `assay(vst(dds))` gives in DESeq2. It is newer than release 0.1.0, and has its own
+name so that it does not hide DESeq2's `vst()`:
+
+```r
+stable <- deseq2_vst(counts)                                    # does not know the groups
+stable <- deseq2_vst(counts, samples, ~ batch + condition, blind = FALSE)
+stable <- deseq2_vst(dds)
+
+varied <- order(apply(stable, 1, var), decreasing = TRUE)[1:500]
+pca <- prcomp(t(stable[varied, ]))
+```
+
 ## Interactions
 
 With `~ cell * drug`, the effect of a drug may differ between cell lines:

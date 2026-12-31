@@ -522,6 +522,9 @@ fn compare_variable(mut d: Design, target: u64, c: Comparison) fails { BadDesign
     d.compared = if across.is_empty() { "$what$place" } else { "the effect of $what$place,$across" }
 }
 
+/// The design that knows nothing about the samples: they all share one mean (`~ 1` in R).
+pub fn intercept(samples: u64) -> Design fails { BadDesign } { from_columns([Vec.filled<f64>(samples, 1.0)])? }
+
 /// Finishes a design from the columns of its model matrix.
 fn from_columns(columns: Vec<Vec<f64>>) -> Design fails { BadDesign } {
     let p: u64 = columns.len()

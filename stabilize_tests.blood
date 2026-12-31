@@ -1,0 +1,73 @@
+// Checks the variance stabilizing transformation against DESeq2 1.46.0, saved by tools/save_vst_results.sh. Most of
+// these tests read files, so they need native test runs.
+namespace deseq2.stabilize_checks
+
+/// The largest difference between `r` and the table at `path`.
+fn worst(path: str, r: deseq2.stabilize.Stabilized) -> f64 needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let lines = text.lines()
+    let out: f64 = 0.0
+    let at: u64 = 0
+    for i in 1..lines.len() {
+        let cells = lines[i].split("\t")
+        for k in 1..cells.len() {
+            let off: f64 = std.f64.abs(r.values[at] - std.num.parse_f64(cells[k])?)
+            if !(off <= out) { out = off }
+            at = at + 1
+        }
+    }
+    assert at == r.values.len() && at > 0
+    out
+}
+
+test "transformed counts match R" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The usual trend, from 200 genes, knowing the design.
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/mixed.tsv")?)?
+        let d = deseq2.design.parse_tsv(std.sys.Fs.read_text("testdata/designs/mixed_samples.tsv")?, c.samples, "batch + condition")?
+        let r = deseq2.stabilize.run(c, d, 200, 0)?
+        assert r.used == 200 && !r.local_trend
+        assert worst("testdata/designs/mixed_vst_r.tsv", r)? < 1e-6
+
+        // A local trend, from all genes, blind, without and with transcript lengths.
+        let few = deseq2.counts.parse_tsv(std.sys.Fs.read_text("testdata/designs/few.tsv")?)?
+        let n: u64 = few.samples.len()
+        let blind = deseq2.design.intercept(n)?
+        let plain = deseq2.stabilize.run(few, blind, 1000, 1)?
+        assert plain.used == few.genes.len() && plain.local_trend
+        assert worst("testdata/designs/few_vst_r.tsv", plain)? < 1e-6
+        for g in 0..few.genes.len() { for s in 0..n { few.lengths.push(1000.0 + 100.0 * ((g * 7 + s * 3) % 11).to_f64()) } }
+        let corrected = deseq2.stabilize.run(few, blind, 0, 0)?
+        assert corrected.local_trend
+        assert worst("testdata/designs/few_lengths_vst_r.tsv", corrected)? < 1e-6
+    }
+}
+
+test "transformed transcript counts match R" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let c = deseq2.transcripts_checks.study()?.counts.clone()
+        let r = deseq2.stabilize.run(c, deseq2.design.intercept(c.samples.len())?, 0, 0)?
+        assert worst("testdata/transcripts/r_vst.tsv", r)? < 1e-6
+        // Some of the genes, each with its own lengths.
+        let some = deseq2.stabilize.run(c, deseq2.design.intercept(c.samples.len())?, 100, 0)?
+        assert some.used == 100
+        assert worst("testdata/transcripts/r_vst_100.tsv", some)? < 1e-6
+    }
+}
+
+test "the spline reproduces a cubic, also beyond its points" {
+    let x: Vec<f64> = [0.0, 0.5, 2.0, 2.5, 4.0, 7.0]
+    let y: Vec<f64> = Vec.new<f64>()
+    for v in x { y.push(1.0 - 2.0 * v + 0.5 * v * v - 0.25 * v * v * v) }
+    let s = deseq2.stabilize.spline(move x, move y)
+    for v in [-1.0f64, 0.0, 0.3, 2.0, 3.9, 7.0, 8.0] {
+        assert std.f64.abs(s.at(v) - (1.0 - 2.0 * v + 0.5 * v * v - 0.25 * v * v * v)) < 1e-9
+    }
+}
+
+test "the genes for the trend are spread over the means above 5" {
+    let means: Vec<f64> = [9.0, 1.0, 5.0, 6.0, 30.0, 7.0, 8.0]
+    assert deseq2.stabilize.spread_out(means, 3) == [3, 6, 4]
+    assert deseq2.stabilize.spread_out(means, 5) == [3, 5, 6, 0, 4]
+    assert deseq2.stabilize.spread_out(means, 6).is_empty()
+}

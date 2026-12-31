@@ -11,6 +11,22 @@ fn text(b: [u8]) -> str fails { Refused } {
     std.text.from_utf8_slice(b) catch { _ => fail Refused { reason: "text must be UTF-8" } }
 }
 
+/// The counts and lengths as a table, for the samples of the sample table.
+fn read(counts: [u64], lengths: [f64], sample_text: str) -> deseq2.counts.Counts fails { Refused } {
+    let names: Vec<str> = Vec.new<str>()
+    let lines = sample_text.lines()
+    for i in 1..lines.len() { if !lines[i].is_empty() { names.push(lines[i].split("\t")[0].clone()) } }
+    let n: u64 = names.len()
+    if n == 0 || counts.len() % n != 0 { fail Refused { reason: "array sizes do not fit together" } }
+    let genes: u64 = counts.len() / n
+    if genes == 0 { fail Refused { reason: "no genes" } }
+    let values: Vec<u64> = Vec.with_capacity<u64>(counts.len())
+    for v in counts { values.push(v) }
+    if !lengths.is_empty() && lengths.len() != counts.len() { fail Refused { reason: "array sizes do not fit together" } }
+    for v in lengths { if !(v > 0.0 && v < std.f64.INFINITY) { fail Refused { reason: "transcript lengths must be above zero" } } }
+    deseq2.counts.Counts { genes: Vec.filled<str>(genes, ""), samples: names, values, lengths: lengths.to_vec() }
+}
+
 /// Runs the analysis. `counts` holds one row per gene; `lengths` is laid out the same way and holds average
 /// transcript lengths, or is empty; `samples` is a sample table as text, whose
 /// lines are in the order of the count columns. `comparison` is empty for the default, or has lines of
@@ -26,19 +42,10 @@ fn analyse(
     mut table: [f64], mut factors: [f64], mut info: [f64],
 ) -> str needs { std.tasks.Tasks } fails { Refused } {
     let sample_text: str = text(samples)?
-    let names: Vec<str> = Vec.new<str>()
-    let lines = sample_text.lines()
-    for i in 1..lines.len() { if !lines[i].is_empty() { names.push(lines[i].split("\t")[0].clone()) } }
-    let n: u64 = names.len()
-    if n == 0 || n != factors.len() || counts.len() % n != 0 || info.len() != 4 { fail Refused { reason: "array sizes do not fit together" } }
-    let genes: u64 = counts.len() / n
-    if genes == 0 { fail Refused { reason: "no genes" } }
-    if table.len() != genes * COLUMNS { fail Refused { reason: "array sizes do not fit together" } }
-    let values: Vec<u64> = Vec.with_capacity<u64>(counts.len())
-    for v in counts { values.push(v) }
-    if !lengths.is_empty() && lengths.len() != counts.len() { fail Refused { reason: "array sizes do not fit together" } }
-    for v in lengths { if !(v > 0.0 && v < std.f64.INFINITY) { fail Refused { reason: "transcript lengths must be above zero" } } }
-    let c = deseq2.counts.Counts { genes: Vec.filled<str>(genes, ""), samples: names, values, lengths: lengths.to_vec() }
+    let c = read(counts, lengths, sample_text)?
+    let n: u64 = c.samples.len()
+    let genes: u64 = c.genes.len()
+    if n != factors.len() || info.len() != 4 || table.len() != genes * COLUMNS { fail Refused { reason: "array sizes do not fit together" } }
     let columns_used: str = text(formula)?
     let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
         group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
@@ -123,6 +130,65 @@ pub fn run(
             Refused { reason } => {
                 status = 2
                 reason
+            }
+        }
+    }
+    let bytes = std.bytes.of_str(said)
+    for i in 0..message.len() { message[i] = if i < bytes.len() { bytes[i] } else { 0 } }
+    status
+}
+
+/// Transforms the counts; see `stabilize.run`. An empty `formula` means that the groups stay unknown; the samples
+/// then only need names.
+fn transform(
+    counts: [u64], lengths: [f64], samples: [u8], formula: [u8], comparison: [u8], most: u64, threads: u64,
+    mut values: [f64], mut factors: [f64], mut info: [f64],
+) needs { std.tasks.Tasks } fails { Refused } {
+    let sample_text: str = text(samples)?
+    let c = read(counts, lengths, sample_text)?
+    if values.len() != counts.len() || factors.len() != c.samples.len() || info.len() != 2 { fail Refused { reason: "array sizes do not fit together" } }
+    let columns_used: str = text(formula)?
+    let orders: Vec<Vec<str>> = Vec.new<Vec<str>>()
+    let instructions: str = text(comparison)?
+    for line in instructions.lines() {
+        let cells = line.split("\t")
+        if cells[0] != "levels" { continue }
+        let order: Vec<str> = Vec.new<str>()
+        for k in 1..cells.len() { order.push(cells[k].clone()) }
+        orders.push(move order)
+    }
+    let d = if columns_used.is_empty() {
+        deseq2.design.intercept(c.samples.len()) catch { deseq2.design.BadDesign { reason } => fail Refused { reason: "the transformation needs at least two samples" } }
+    } else {
+        deseq2.design.parse_with_levels(sample_text, c.samples, columns_used, orders) catch {
+            deseq2.counts.BadTable { line, reason } => fail Refused { reason: "sample table, line $line: $reason" },
+            deseq2.design.BadDesign { reason } => fail Refused { reason },
+        }
+    }
+    let r = deseq2.stabilize.run(c, d, most, threads) catch {
+        deseq2.size_factors.NoUsableGenes => fail Refused { reason: "every gene has a sample without reads, so the samples cannot be normalised" },
+        deseq2.dispersion.TrendNotCaptured => fail Refused { reason: "the counts vary no more than chance alone would explain, so there is no dispersion trend to fit" },
+    }
+    for i in 0..values.len() { values[i] = r.values[i] }
+    for i in 0..factors.len() { factors[i] = r.sizes[i] }
+    info[0] = r.used.to_f64()
+    info[1] = if r.local_trend { 1.0 } else { 0.0 }
+}
+
+/// The variance stabilizing transformation, laid out like `counts`. `info` gets the number of genes behind the
+/// dispersion trend, and 1 if the trend is a local regression. Returns and explains like `deseq2_run`.
+@export("deseq2_vst")
+pub fn vst(
+    counts: [u64], lengths: [f64], samples: [u8], formula: [u8], comparison: [u8], most: u64, threads: u64,
+    mut values: [f64], mut factors: [f64], mut info: [f64], mut message: [u8],
+) -> i32 {
+    let status: i32 = 1
+    let said: str = ""
+    provide { std.tasks.PoolTasks } {
+        transform(counts, lengths, samples, formula, comparison, most, threads, mut values, mut factors, mut info) catch {
+            Refused { reason } => {
+                status = 2
+                said = reason
             }
         }
     }

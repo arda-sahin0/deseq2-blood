@@ -10,7 +10,7 @@ pub struct Adjusted { padj: Vec<f64>, threshold: f64 }
 fn order_f64(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
 
 /// R's default quantile of `sorted`.
-fn quantile(sorted: Vec<f64>, p: f64) -> f64 {
+pub fn quantile(sorted: Vec<f64>, p: f64) -> f64 {
     let at: f64 = (sorted.len() - 1).to_f64() * p + 1.0
     let lo: f64 = std.f64.floor(at)
     let low: f64 = sorted[lo.to_u64() - 1]

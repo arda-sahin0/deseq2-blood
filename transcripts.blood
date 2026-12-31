@@ -45,7 +45,7 @@ pub fn parse(text: str) -> Estimates fails { deseq2.counts.BadTable } {
 }
 
 /// Rounds halves to the even neighbour, as R's `round` does.
-fn nearest(x: f64) -> u64 {
+pub fn nearest(x: f64) -> u64 {
     let low: f64 = std.f64.floor(x)
     let whole: u64 = low.to_u64()
     if x - low > 0.5 || (x - low == 0.5 && whole % 2 == 1) { whole + 1 } else { whole }

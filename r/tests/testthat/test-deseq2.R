@@ -261,3 +261,41 @@ test_that("unusable tximport results are explained", {
   expect_error(deseq2(change(countsFromAbundance = "dtuScaledTPM"), s$samples, ~ condition), "not supported")
   expect_error(deseq2(list(1, 2), s$samples, ~ condition), "result of tximport")
 })
+
+test_that("transformed counts match those saved from DESeq2", {
+  check <- function(got, name, folder = data) {
+    want <- as.matrix(read.delim(file.path(folder, paste0(name, ".tsv")), row.names = 1))
+    expect_identical(dimnames(got), dimnames(want))
+    expect_lt(max(abs(got - want)), 1e-6)
+  }
+  s <- load_study("mixed")
+  check(deseq2_vst(s$counts, s$samples, ~ batch + condition, blind = FALSE, nsub = 200), "mixed_vst_r")
+  s <- load_study("few")
+  expect_message(got <- deseq2_vst(s$counts), "local regression")
+  check(got, "few_vst_r")
+  lengths <- 1000 + 100 * (((row(s$counts) - 1) * 7 + (col(s$counts) - 1) * 3) %% 11)
+  txi <- list(counts = s$counts, length = lengths, countsFromAbundance = "no")
+  check(suppressMessages(deseq2_vst(txi, nsub = NULL, threads = 1)), "few_lengths_vst_r")
+  s <- load_quants()
+  check(deseq2_vst(s$txi, nsub = NULL), "r_vst", file.path(data, "..", "transcripts"))
+})
+
+test_that("a DESeqDataSet is transformed as by DESeq2", {
+  skip_if_not_installed("DESeq2")
+  s <- load_study("hump")
+  dds <- suppressMessages(DESeq2::DESeqDataSetFromMatrix(s$counts, s$samples, ~ condition))
+  for (blind in c(TRUE, FALSE)) {
+    want <- suppressMessages(DESeq2::vst(dds, blind = blind))
+    got <- suppressMessages(deseq2_vst(dds, blind = blind))
+    expect_equal(got, SummarizedExperiment::assay(want), tolerance = 1e-7)
+  }
+})
+
+test_that("unusable input for the transformation is explained", {
+  s <- load_study("few")
+  expect_error(deseq2_vst(s$counts, blind = FALSE), "needs samples and design")
+  expect_error(deseq2_vst(s$counts, nsub = 1), "nsub")
+  expect_error(deseq2_vst(s$counts, blind = NA), "blind")
+  expect_error(deseq2_vst(s$counts[, 1, drop = FALSE]), "at least two samples")
+  expect_error(deseq2_vst(s$counts / 2), "whole numbers")
+})

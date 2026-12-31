@@ -75,6 +75,8 @@ pub fn main() fails {
         let threads: u64 = 0
         let simpler: str = ""
         let gene_path: str = ""
+        let stabilize: bool = false
+        let most: u64 = 1000
         let shorten: str = ""
         let wanted: deseq2.design.Comparison = deseq2.design.Comparison {
             group: "", reference: "", within: Vec.new<deseq2.design.Within>(), between: Vec.new<deseq2.design.Between>(),
@@ -85,6 +87,17 @@ pub fn main() fails {
         while at < given.len() {
             if given[at] == "--shrink" {
                 shrink = true
+            } else if given[at] == "--vst" {
+                stabilize = true
+            } else if given[at] == "--nsub" {
+                let value = values_after(given, at, 1) catch { _ => Vec.new<str>() }
+                let all: bool = !value.is_empty() && value[0] == "all"
+                most = if all || value.is_empty() { 0 } else { std.num.parse_u64(value[0]) catch { _ => 0 } }
+                if !all && most < 2 {
+                    std.sys.Stdio.eprintln("--nsub needs a number of genes of 2 or more after it, or the word all")
+                    fail deseq2.design.BadDesign { reason: "--nsub needs a number of genes after it" }
+                }
+                at = at + 1
             } else if given[at] == "--ignore-version" {
                 shorten = "."
             } else if given[at] == "--ignore-after-bar" {
@@ -146,7 +159,7 @@ pub fn main() fails {
             fail deseq2.design.BadDesign { reason: "Salmon and kallisto results need a folder, a sample table and --genes" }
         }
         if args.len() < 1 || args.len() == 4 || args.len() > 5 {
-            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--within FACTOR VALUE] [--between FACTOR GROUP REFERENCE] [--reduced DESIGN] [--alpha 0.05] [--lfc 0.585] [--shrink] [--threads N]")
+            std.sys.Stdio.eprintln("usage: deseq2 COUNTS.tsv [SAMPLES.tsv [DESIGN [GROUP REFERENCE]]] [--within FACTOR VALUE] [--between FACTOR GROUP REFERENCE] [--reduced DESIGN] [--alpha 0.05] [--lfc 0.585] [--shrink] [--vst] [--threads N]")
             std.sys.Stdio.eprintln("DESIGN lists columns of SAMPLES.tsv, for example \"batch + condition\"; the last is compared.")
             std.sys.Stdio.eprintln("GROUP REFERENCE picks two groups of the last factor. Without them, its last group is compared with its first.")
             std.sys.Stdio.eprintln("Write number(age) for a column of measurements. Without DESIGN, the second column is used.")
@@ -160,6 +173,8 @@ pub fn main() fails {
             std.sys.Stdio.eprintln("For Salmon or kallisto results, give their folder instead of COUNTS.tsv, and --genes TRANSCRIPTS.tsv, which has")
             std.sys.Stdio.eprintln("a transcript, a tab and its gene on each line. The folder has one folder per sample of SAMPLES.tsv, holding")
             std.sys.Stdio.eprintln("quant.sf or abundance.tsv. --ignore-version matches ENST01.2 to ENST01, --ignore-after-bar ENST01|x to ENST01.")
+            std.sys.Stdio.eprintln("--vst gives the counts on a log2-like scale instead, for PCA, heatmaps and clustering. It uses the samples'")
+            std.sys.Stdio.eprintln("groups only if you write DESIGN. --nsub sets how many genes the dispersion trend is taken from (default 1000, or all).")
             std.sys.Stdio.eprintln("--threads sets how many processor threads to use (default all); the results are the same.")
             return
         }
@@ -175,7 +190,37 @@ pub fn main() fails {
             read_transcripts(args[0], args[1], gene_path, shorten)?
         }
         let out: str = ""
-        if args.len() == 1 {
+        if stabilize {
+            if args.len() > 3 {
+                std.sys.Stdio.eprintln("--vst compares no groups, so leave out GROUP and REFERENCE")
+                fail deseq2.design.BadDesign { reason: "--vst compares no groups" }
+            }
+            let design = if args.len() == 3 {
+                let sample_text = std.sys.Fs.read_text(args[1])?
+                deseq2.design.parse_tsv(sample_text, counts.samples, args[2]) catch {
+                    deseq2.counts.BadTable { line, reason } => {
+                        std.sys.Stdio.eprintln("${args[1]}, line $line: $reason")
+                        fail deseq2.counts.BadTable { line, reason }
+                    },
+                    deseq2.design.BadDesign { reason } => {
+                        std.sys.Stdio.eprintln("design: $reason")
+                        fail deseq2.design.BadDesign { reason }
+                    },
+                }
+            } else {
+                deseq2.design.intercept(counts.samples.len())?
+            }
+            let v = deseq2.stabilize.run(counts, design, most, threads)?
+            std.sys.Stdio.eprintln("dispersion trend from ${v.used} genes${if v.local_trend { ", by local regression as the usual curve did not fit" } else { "" }}")
+            out.push("gene")
+            for s in counts.samples { out.push("\t$s") }
+            out.push("\n")
+            for i in 0..counts.genes.len() {
+                out.push(counts.genes[i])
+                for s in 0..counts.samples.len() { out.push("\t${v.values[i * counts.samples.len() + s]}") }
+                out.push("\n")
+            }
+        } else if args.len() == 1 {
             let factors = deseq2.size_factors.estimate(counts, threads)?
             for i in 0..factors.len() { out.push("${counts.samples[i]}\t${factors[i]}\n") }
         } else {

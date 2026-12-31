@@ -85,6 +85,23 @@ tximport does in R: it sums the estimates per gene and works out each gene's ave
 `lengths`, or a switch to longer transcripts can look like higher expression. `counts.attrs["unlisted"]` says how
 many transcripts were left out because the table does not list them.
 
+## PCA, heatmaps and clustering
+
+This too is newer than version 0.2.0. `vst` puts the counts on a scale that suits plots, like `vst(dds)` in R:
+
+```python
+from deseq2_blood import vst
+
+stable = vst(counts)
+top = stable.loc[stable.var(axis=1).nlargest(500).index]     # the 500 genes that vary most, as in DESeq2's plotPCA
+centered = top.sub(top.mean(axis=1), axis=0)
+_, size, axes = numpy.linalg.svd(centered, full_matrices=False)
+pca = pandas.DataFrame((size[:, None] * axes)[:2].T, index=counts.columns, columns=["PC1", "PC2"])
+```
+
+By default it does not know the groups, which suits quality checks. If they differ in many genes, pass `samples` and
+`design` as well. For Salmon and kallisto counts, pass `lengths`. The values are for plots, not as input for `deseq2`.
+
 ## Interactions
 
 Write `"cell*drug"` when the effect of a drug may depend on the cell line. You then say which effect you want:

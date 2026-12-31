@@ -54,41 +54,20 @@
 #' @export
 deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alpha = 0.1, lfcThreshold = 0,
                    within = NULL, between = NULL, threads = NULL, reduced = NULL) {
-  if (!is.null(threads) && !(is.numeric(threads) && length(threads) == 1L && isTRUE(threads >= 1 && threads == floor(threads)))) {
-    stop("threads must be a whole number of 1 or more")
-  }
+  check_threads(threads)
   for (cutoff in list(alpha, lfcThreshold)) {
     if (!is.numeric(cutoff) || length(cutoff) != 1L) stop("alpha and lfcThreshold must each be one number")
   }
-  given <- NULL
-  lengths <- NULL
-  if (inherits(counts, "DESeqDataSet")) {
-    if (!missing(samples) || !missing(design)) stop("a DESeqDataSet already has its samples and design")
-    dataset <- unpack(counts)
-    counts <- dataset$counts
-    samples <- dataset$samples
-    design <- dataset$design
-    given <- dataset$size_factors
-    lengths <- dataset$lengths
-  } else if (is.list(counts) && !is.data.frame(counts)) {
-    if (!all(c("counts", "length", "countsFromAbundance") %in% names(counts))) {
-      stop("counts must be a matrix, a data frame, a DESeqDataSet or the result of tximport")
-    }
-    if (counts$countsFromAbundance == "no") {
-      lengths <- counts$length
-    } else if (!counts$countsFromAbundance %in% c("scaledTPM", "lengthScaledTPM")) {
-      stop("counts made with countsFromAbundance = \"", counts$countsFromAbundance, "\" are not supported, nor are they by DESeq2")
-    }
-    counts <- round(counts$counts)
+  if (inherits(counts, "DESeqDataSet") && (!missing(samples) || !missing(design))) {
+    stop("a DESeqDataSet already has its samples and design")
   }
-  counts <- check_counts(counts)
-  if (!is.null(lengths)) {
-    lengths <- as.matrix(lengths)
-    if (!identical(dim(lengths), dim(counts)) || !is.numeric(lengths) || !all(is.finite(lengths) & lengths > 0)) {
-      stop("the average transcript lengths must be numbers above zero, one for each count")
-    }
-    storage.mode(lengths) <- "double"
+  given <- take(counts)
+  if (!is.null(given$samples)) {
+    samples <- given$samples
+    design <- given$design
   }
+  counts <- given$counts
+  lengths <- given$lengths
   model <- describe(counts, samples, design, contrast, within, between, reduced)
   out <- .Call(call_blood, counts, lengths, enc2utf8(model$texts), isTRUE(shrink),
                as.double(alpha), as.double(lfcThreshold), as.double(if (is.null(threads)) 0 else threads))
@@ -103,22 +82,122 @@ deseq2 <- function(counts, samples, design, contrast = NULL, shrink = FALSE, alp
   if (!is.null(rownames(counts))) rownames(result) <- rownames(counts)
   factors <- out[[4]]
   names(factors) <- colnames(counts)
-  if (!is.null(given) && !isTRUE(all.equal(unname(given), unname(factors), tolerance = 1e-6))) {
-    warning("the size factors stored in the DESeqDataSet were not used; the standard ones were estimated instead")
-  }
+  check_factors(given$size_factors, factors)
   if (model$explain) message("comparing ", out[[2]], "; choose other effects with contrast, within and between")
   attr(result, "compared") <- out[[2]]
   attr(result, "sizeFactors") <- factors
   attr(result, "genesRefitted") <- as.integer(out[[5]][1])
   attr(result, "meanCountFilter") <- out[[5]][2]
   local <- out[[5]][4] == 1
-  if (local) message("note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2")
+  if (local) message(LOCAL)
   attr(result, "dispersionTrend") <- if (local) "local" else "parametric"
   attr(result, "test") <- if (is.null(reduced)) "Wald" else "LRT"
   attr(result, "alpha") <- alpha
   attr(result, "lfcThreshold") <- lfcThreshold
   if (isTRUE(shrink)) attr(result, "priorScale") <- out[[5]][3]
   result
+}
+
+#' Put counts on a log2-like scale for plots and clustering
+#'
+#' Does what DESeq2's `vst()` does, for PCA, heatmaps and clustering: the samples are normalised, and genes with few
+#' reads no longer vary more than others only by chance. Do not use the result as input for [deseq2()].
+#'
+#' @param counts Raw read counts, a `DESeqDataSet` or the result of `tximport`, as for [deseq2()].
+#' @param samples,design As for [deseq2()]. Only needed with `blind = FALSE`, and not for a `DESeqDataSet`.
+#' @param blind As in DESeq2: by default the transformation does not know the groups, which suits quality checks. With
+#'   `FALSE` it takes the design into account. Choose that if the groups differ in many genes, so that
+#'   their differences are not mistaken for noise.
+#' @param nsub How many genes to take the dispersion trend from. If fewer have a mean count above 5, or with
+#'   `NULL`, all genes are used, as in DESeq2's `varianceStabilizingTransformation()`.
+#' @param threads How many processor threads to use: all available ones by default. The results are the same.
+#' @return A matrix laid out like the counts. (DESeq2's `vst()` wraps this matrix in a `DESeqTransform` when given a
+#'   `DESeqDataSet`; `assay()` gives the matrix.)
+#' @examples
+#' set.seed(1)
+#' mean <- 2^rnorm(2000, 6, 2)
+#' counts <- matrix(rnbinom(12000, mu = mean, size = 1 / (0.1 + 4 / mean)), ncol = 6,
+#'                  dimnames = list(paste0("gene", 1:2000), paste0("s", 1:6)))
+#' stable <- deseq2_vst(counts)
+#' varied <- order(apply(stable, 1, var), decreasing = TRUE)[1:500]
+#' prcomp(t(stable[varied, ]))$x[, 1:2]
+#' @export
+deseq2_vst <- function(counts, samples, design, blind = TRUE, nsub = 1000, threads = NULL) {
+  check_threads(threads)
+  if (!is.null(nsub) && !(is.numeric(nsub) && length(nsub) == 1L && isTRUE(nsub >= 2 && nsub == floor(nsub)))) {
+    stop("nsub must be a whole number of 2 or more, or NULL for all genes")
+  }
+  if (!isTRUE(blind) && !isFALSE(blind)) stop("blind must be TRUE or FALSE")
+  whole <- inherits(counts, "DESeqDataSet")
+  if (whole && (!missing(samples) || !missing(design))) stop("a DESeqDataSet already has its samples and design")
+  given <- take(counts)
+  counts <- given$counts
+  if (blind) {
+    texts <- c(paste0("sample\n", paste0(seq_len(ncol(counts)), "\n", collapse = "")), "", "")
+  } else {
+    if (whole) {
+      samples <- given$samples
+      design <- given$design
+    } else if (missing(samples) || missing(design)) {
+      stop("blind = FALSE needs samples and design")
+    }
+    texts <- describe(counts, samples, design, NULL, NULL, NULL)$texts
+  }
+  out <- .Call(call_vst, counts, given$lengths, enc2utf8(texts), as.double(if (is.null(nsub)) 0 else nsub),
+               as.double(if (is.null(threads)) 0 else threads))
+  if (out[[1]] == 2L) stop(out[[2]])
+  if (out[[1]] != 1L) stop("the DESeq2 library failed: ", out[[2]])
+  check_factors(given$size_factors, out[[4]])
+  if (out[[5]][2] == 1) message(LOCAL)
+  result <- out[[3]]
+  dimnames(result) <- dimnames(counts)
+  result
+}
+
+LOCAL <- "note: the usual dispersion curve did not fit these data, so a local regression was used, as in DESeq2"
+
+check_threads <- function(threads) {
+  if (!is.null(threads) && !(is.numeric(threads) && length(threads) == 1L && isTRUE(threads >= 1 && threads == floor(threads)))) {
+    stop("threads must be a whole number of 1 or more")
+  }
+}
+
+check_factors <- function(given, used) {
+  if (!is.null(given) && !isTRUE(all.equal(unname(given), unname(used), tolerance = 1e-6))) {
+    warning("the size factors stored in the DESeqDataSet were not used; the standard ones were estimated instead")
+  }
+}
+
+# The checked counts and, where known, transcript lengths, from any of the inputs that `deseq2` takes. A DESeqDataSet
+# also gives its samples, design and size factors.
+take <- function(counts) {
+  out <- list()
+  lengths <- NULL
+  if (inherits(counts, "DESeqDataSet")) {
+    out <- unpack(counts)
+    counts <- out$counts
+    lengths <- out$lengths
+  } else if (is.list(counts) && !is.data.frame(counts)) {
+    if (!all(c("counts", "length", "countsFromAbundance") %in% names(counts))) {
+      stop("counts must be a matrix, a data frame, a DESeqDataSet or the result of tximport")
+    }
+    if (counts$countsFromAbundance == "no") {
+      lengths <- counts$length
+    } else if (!counts$countsFromAbundance %in% c("scaledTPM", "lengthScaledTPM")) {
+      stop("counts made with countsFromAbundance = \"", counts$countsFromAbundance, "\" are not supported, nor are they by DESeq2")
+    }
+    counts <- round(counts$counts)
+  }
+  out$counts <- check_counts(counts)
+  if (!is.null(lengths)) {
+    lengths <- as.matrix(lengths)
+    if (!identical(dim(lengths), dim(out$counts)) || !is.numeric(lengths) || !all(is.finite(lengths) & lengths > 0)) {
+      stop("the average transcript lengths must be numbers above zero, one for each count")
+    }
+    storage.mode(lengths) <- "double"
+    out$lengths <- lengths
+  }
+  out
 }
 
 unpack <- function(dds) {
