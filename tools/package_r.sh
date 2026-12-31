@@ -11,7 +11,8 @@ mkdir "$work/built" "$work/library"; cp -r r "$work/deseq2blood"
 (cd "$work" && R CMD INSTALL --build -l built deseq2blood)
 for file in "$work"/deseq2blood_*.zip "$work"/deseq2blood_*.tgz; do
     test -e "$file" || continue
-    name=$(basename "$file"); made="$out/${name%.*}_R$version.${name##*.}"
+    # R on Windows finds the package's name by dropping an underscore and what follows, if only digits, dots and dashes.
+    name=$(basename "$file"); made="$out/${name%.*}-$version.${name##*.}"
     mv "$file" "$made"
 done
 cp "$made" "$work/"

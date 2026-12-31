@@ -140,6 +140,7 @@ jobs:
         if: runner.os != 'Linux'
         run: |
           set -eu
+          export R_LIBS_USER="$RUNNER_TEMP/library-oldrel"; mkdir "$R_LIBS_USER"  # packages for one version of R can crash another
           Rscript -e 'options(repos = c(CRAN = "https://cloud.r-project.org"), pkgType = "binary")
               install.packages(c("testthat", "BiocManager"), quiet = TRUE)
               BiocManager::install("DESeq2", ask = FALSE, update = FALSE, quiet = TRUE)' > installed.txt 2>&1 || tail -40 installed.txt
@@ -200,7 +201,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           ls made; test "$(ls made/*.whl | wc -l)" = 4; test "$(ls made/*.tar.gz)" = "made/deseq2blood_${GITHUB_REF_NAME#v}.tar.gz"
-          test "$(ls made/deseq2blood_"${GITHUB_REF_NAME#v}"_R*.zip | wc -l)" = 2; test "$(ls made/deseq2blood_"${GITHUB_REF_NAME#v}"_R*.tgz | wc -l)" = 2
+          test "$(ls made/deseq2blood_"${GITHUB_REF_NAME#v}"-*.zip | wc -l)" = 2; test "$(ls made/deseq2blood_"${GITHUB_REF_NAME#v}"-*.tgz | wc -l)" = 2
           for file in made/*.whl; do case "$file" in *"-${GITHUB_REF_NAME#v}-"*) ;; *) echo "$file is not $GITHUB_REF_NAME"; exit 1 ;; esac; done
           gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.url | xargs gh api --jq .message > notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Version ${GITHUB_REF_NAME#v}" --notes-file notes.md made/*.whl made/*.tar.gz made/*.zip made/*.tgz
