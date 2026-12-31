@@ -266,11 +266,12 @@ def test_kallisto_and_compressed_files_and_tables(quants, tmp_path):
         pd.testing.assert_frame_equal(a, b)
 
 
-def test_sums_that_end_on_a_half_round_to_even(tmp_path):
+def test_sums_round_as_in_tximport(tmp_path):
     for sample, reads in dict(x=[14.2, 20.4, 28.9], y=[13.1, 32.2, 5.2], z=[0.5, 0, 0]).items():
         pd.DataFrame(dict(Name=list("abc"), EffectiveLength=10, TPM=1, NumReads=reads)).to_csv(tmp_path / sample, sep="\t", index=False)
     counts, _ = read_transcripts({s: tmp_path / s for s in "xyz"}, pd.DataFrame(dict(t=list("abc"), g="G")))
-    assert counts.loc["G"].tolist() == [64, 50, 0]
+    # Added one by one these give 63.49999999999999 and 50.50000000000001, and a clean half goes to the even count.
+    assert counts.loc["G"].tolist() == [63, 51, 0]
 
 
 def test_bad_transcript_input_is_explained(quants, tmp_path):

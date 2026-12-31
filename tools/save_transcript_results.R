@@ -15,7 +15,8 @@ genes <- sort(unique(owner[!is.na(owner)]), method = "radix")
 owner <- factor(owner, levels = genes)
 column <- function(name) sapply(quants, function(q) q[[name]])
 per_gene <- function(values) {
-  out <- sapply(seq_len(ncol(values)), function(j) tapply(values[, j], owner, sum))
+  listed <- !is.na(owner)
+  out <- rowsum(values[listed, ], as.character(owner[listed]))[genes, ]
   dimnames(out) <- list(genes, rownames(samples))
   out
 }

@@ -100,10 +100,9 @@ pub fn summarise(files: Vec<Estimates>, samples: Vec<str>, table: str, shorten: 
     for g in 0..names.len() { seen.insert(names[g].clone(), g) }
 
     let genes: u64 = names.len()
-    // The reads are summed with their rounding errors kept apart, close to R's extended precision. Without
-    // that, a sum that is exactly 45.5 could come out beside the half and round to another count than in R.
+    // Added one by one in the files' order, like the `rowsum` in tximport. Sums that should end on a half can
+    // slip just off it and then round the other way; adding more precisely would give other counts than R.
     let reads: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
-    let lost: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
     let abundance: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
     let weighted: Vec<f64> = Vec.filled<f64>(genes * n, 0.0)
     // The plain average length, for genes without any abundance.
@@ -115,11 +114,7 @@ pub fn summarise(files: Vec<Estimates>, samples: Vec<str>, table: str, shorten: 
         let mean: f64 = 0.0
         for s in 0..n {
             let at: u64 = g * n + s
-            let more: f64 = files[s].reads[t]
-            let sum: f64 = reads[at] + more
-            let added: f64 = sum - reads[at]
-            lost[at] = lost[at] + ((reads[at] - (sum - added)) + (more - added))
-            reads[at] = sum
+            reads[at] = reads[at] + files[s].reads[t]
             abundance[at] = abundance[at] + files[s].abundance[t]
             weighted[at] = weighted[at] + files[s].abundance[t] * files[s].length[t]
             mean = mean + files[s].length[t]
@@ -128,7 +123,7 @@ pub fn summarise(files: Vec<Estimates>, samples: Vec<str>, table: str, shorten: 
         members[g] = members[g] + 1.0
     }
     let values: Vec<u64> = Vec.with_capacity<u64>(genes * n)
-    for at in 0..genes * n { values.push(nearest(reads[at] + lost[at])) }
+    for at in 0..genes * n { values.push(nearest(reads[at])) }
     let lengths: Vec<f64> = Vec.with_capacity<f64>(genes * n)
     for g in 0..genes {
         // A sample without any abundance gets the geometric mean of the others.

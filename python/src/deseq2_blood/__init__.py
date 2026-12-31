@@ -150,24 +150,12 @@ def read_transcripts(files, genes, ignore_version=False, ignore_after_bar=False)
                          "If only the ending differs, use ignore_version or ignore_after_bar")
     order, at = np.unique(owner[listed].to_numpy(dtype=str), return_inverse=True)
 
+    # Added one by one in the files' order, like the `rowsum` in tximport. Sums that should end on a half can
+    # slip just off it and then round the other way; adding more precisely would give other counts than R.
     def total(values):
         out = np.zeros((len(order), len(files)))
         np.add.at(out, at, values[listed])
         return out
-
-    # The reads are summed with their rounding errors kept apart, close to R's extended precision. Without
-    # that, a sum that is exactly 45.5 could come out beside the half and round to another count than in R.
-    turn = pd.Series(at).groupby(at).cumcount().to_numpy()
-    kept = reads[listed]
-    by_turn = np.argsort(turn, kind="stable")
-    sums, lost = np.zeros((2, len(order), len(files)))
-    for some in np.split(by_turn, np.cumsum(np.bincount(turn))[:-1]):
-        gene, more = at[some], kept[some]
-        before = sums[gene]
-        after = before + more
-        added = after - before
-        lost[gene] += (before - (after - added)) + (more - added)
-        sums[gene] = after
 
     weight = total(abundance)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -178,7 +166,7 @@ def read_transcripts(files, genes, ignore_version=False, ignore_after_bar=False)
     plain = total(np.broadcast_to(length.mean(axis=1, keepdims=True), length.shape))[:, 0] / np.bincount(at)
     lengths = np.where(known, lengths, np.where(known.any(axis=1), usual, plain)[:, None])
     index = pd.Index(order.astype(object), name="gene")
-    counts = pd.DataFrame(np.rint(sums + lost).astype("int64"), index=index, columns=list(files))
+    counts = pd.DataFrame(np.rint(total(reads)).astype("int64"), index=index, columns=list(files))
     counts.attrs["unlisted"] = int((~listed).sum())
     return counts, pd.DataFrame(lengths, index=index, columns=list(files))
 

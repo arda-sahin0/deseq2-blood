@@ -76,12 +76,12 @@ test "a gene's reads, length and missing samples by hand" {
     for i in 0..6u64 { assert std.f64.abs(s.counts.lengths[i] - want[i]) < 1e-10 }
 }
 
-test "sums that end on a half do not slip off it" {
+test "sums that slip off a half round as in tximport" {
     // Added one by one in 64-bit numbers, these give 63.49999999999999 and 50.50000000000001.
     let text = "${SALMON}a\t0\t10\t1\t14.2\nb\t0\t10\t1\t20.4\nc\t0\t10\t1\t28.9\n"
     let more = "${SALMON}a\t0\t10\t1\t13.1\nb\t0\t10\t1\t32.2\nc\t0\t10\t1\t5.2\n"
     let s = deseq2.transcripts.summarise([deseq2.transcripts.parse(text)?, deseq2.transcripts.parse(more)?], ["x", "y"], "a\tG\nb\tG\nc\tG\n", "")?
-    assert s.counts.values == [64, 50]
+    assert s.counts.values == [63, 51]
 }
 
 fn complaint(first: str, second: str, table: str, shorten: str) -> str {

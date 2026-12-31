@@ -91,10 +91,29 @@ gap. Here `--genes` does, with the results folder in place of COUNTS.tsv:
 As with `DESeqDataSetFromTximport`, the counts are rounded and corrected for each gene's average transcript length
 in each sample, so a switch to longer transcripts does not look like higher expression.
 
-On three simulated studies of 700 to 15,000 genes, the significant genes were the same as DESeq2's, with p-values
-within 0.002%. No real Salmon or kallisto results have been tried yet, and the sums per gene were compared with a
-separate R script that follows tximport's method, not with tximport itself.
-`tools/save_transcript_results.R` makes that comparison too where tximport is installed.
+Checked on two real studies (`bench/run_transcripts.sh`), with every count per gene the same as in R:
+
+| Study | Design | Compared | Significant genes (R and Blood) | Blood, all cores | R, analysis only |
+|---|---|---|---|---|---|
+| airway, kallisto, 8 samples | condition | treated, control | 2,748, same list | 0.5 s | 12.5 s |
+| | line + condition | treated, control | 4,047, same list | 0.5 s | 10.7 s |
+| macrophage, Salmon, 24 samples | line + condition | IFNg, naive | 7,155, same list | 2.2 s | 31.5 s |
+| | | SL1344, naive | 11,737, same list | 2.3 s | 32.0 s |
+| | | IFNg_SL1344, naive | 15,254, same list | 2.7 s | 34.7 s |
+| | | any of the four (`--reduced line`) | 17,488, same list | 2.5 s | 24.6 s |
+| | line + ifng*salmonella | interaction | 5,149 in R, 5,148 of them here | 2.6 s | 33.9 s |
+
+Blood's times are single runs that include reading the files. R's do not, and four ran at once, so they are rough.
+
+In macrophage, 161 to 224 of the 58,294 genes per comparison have p-values more than 0.1% from R's, some of them far
+off, and the one gene above is among them. Half of these genes have a mean count below 0.3. They are genes where R's
+fallback search stops early: in the three comparisons that were checked, a separate solver written in R gave this
+port's fold change for all 557 of them, with a higher likelihood than R's. Shrunken fold changes differ by more than
+0.05 from apeglm's in 6 to 15 genes, and in 88 for the interaction.
+
+Three simulated studies of 700 to 15,000 genes gave the same significant genes too. The sums per gene were compared
+with a separate R script that follows tximport's method, not with tximport itself; `bench/run_transcripts.R` and
+`tools/save_transcript_results.R` compare with it where it is installed.
 
 ## Interactions
 
@@ -279,6 +298,13 @@ The files are not in this repository. To repeat the comparison, download them:
   https://github.com/bioconnector/workshops
 
 Then convert them with `bench/prepare_real.py OUTPUT_FOLDER`, then use `bench/run.py`.
+
+For Salmon and kallisto, `bench/run_transcripts.sh` describes how to repeat the comparison. It needs:
+
+- `inst/extdata/quants/*/quant.sf.gz` (as `quants/`), `inst/extdata/coldata.csv` and `data/macro_tx2gene.rda` in
+  `realdata/macrophage_salmon/`, from https://github.com/mikelove/macrophage (Alasoo et al., 2018)
+- `kallisto/` and `Homo_sapiens.GRCh38.tx2gene.tsv.gz` in `realdata/airway_kallisto/`, from `_dev/airway_kallisto/`
+  at https://github.com/bioconnector/workshops, and the `airway_metadata.csv` above
 
 ## Reference results from R
 
