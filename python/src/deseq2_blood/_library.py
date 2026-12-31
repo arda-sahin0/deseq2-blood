@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+NAME = {"win32": "deseq2_blood.dll", "darwin": "libdeseq2_blood.dylib"}.get(sys.platform, "libdeseq2_blood.so")
 COLUMNS = 9
 REFUSED = 2
 
@@ -20,15 +21,15 @@ def run(counts, genes, n, texts, shrink, alpha=0.1, minimum=0.0, threads=0):
     """`counts` is a bytearray of unsigned 64-bit integers; `texts` holds the sample table, design
     and comparison (see library.blood). Returns (status, message, info, table, factors); the last two are bytes of
     64-bit floats."""
-    if sys.platform.startswith("linux"):
+    if (HERE / NAME).exists():
         return _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads)
     if sys.platform == "win32":
         return _run_in_wsl(counts, genes, n, texts, shrink, alpha, minimum, threads)
-    raise RuntimeError("deseq2_blood runs on Linux, and on Windows through WSL")
+    raise RuntimeError(f"this copy of deseq2_blood has no {NAME}, so it cannot run on this system")
 
 
 def _load_and_run(counts, genes, n, texts, shrink, alpha, minimum, threads):
-    library = ctypes.CDLL(str(HERE / "libdeseq2_blood.so"))
+    library = ctypes.CDLL(str(HERE / NAME))
     library.blood_last_trap_msg.restype = ctypes.c_char_p
     library.blood_thread_enter()
     table = (ctypes.c_double * (genes * COLUMNS))()

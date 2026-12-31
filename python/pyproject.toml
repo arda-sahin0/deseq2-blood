@@ -19,4 +19,4 @@ Source = "https://github.com/arda-sahin0/deseq2-blood"
 where = ["src"]
 
 [tool.setuptools.package-data]
-deseq2_blood = ["libdeseq2_blood.so"]
+deseq2_blood = ["*.so", "*.dylib", "*.dll"]

@@ -1,0 +1,74 @@
+# Builds the library on each system, and runs the port's and the Python package's tests there.
+name: Packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, native-builds]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            runner: ubuntu-22.04
+            archive: blood-0.0.28-linux-x86_64.tar.gz
+            sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+            archive: blood-0.0.28-linux-arm64.tar.gz
+            sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+          - name: Mac arm64
+            runner: macos-15
+            archive: blood-0.0.28-macos-arm64.tar.gz
+            sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+          - name: Windows x86-64
+            runner: windows-2025
+            archive: blood-0.0.28-windows-x86_64.zip
+            sha256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Blood
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/blood"; cd "$RUNNER_TEMP/blood"
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v0.0.28/${{ matrix.archive }}"
+          echo "${{ matrix.sha256 }}  ${{ matrix.archive }}" > sum
+          if command -v sha256sum > /dev/null; then sha256sum -c sum; else shasum -a 256 -c sum; fi
+          case "${{ matrix.archive }}" in *.zip) unzip -q ./*.zip ;; *) tar xzf ./*.tar.gz ;; esac
+          find . -maxdepth 3 | head -30
+          found=$(find "$PWD" -type f \( -name blood -o -name blood.exe \) | head -1)
+          echo "BLOOD=$found" >> "$GITHUB_ENV"
+          "$found" --version; clang --version | head -1
+
+      - name: Build the library
+        run: |
+          sh tools/build_python.sh
+          ls -la python/src/deseq2_blood
+
+      - name: Test the Python package
+        if: always()
+        run: |
+          python -m pip install -q numpy pandas pytest
+          PYTHONPATH=python/src python -m pytest -q python/tests
+
+      - name: Test the port
+        if: always()
+        run: '"$BLOOD" test'

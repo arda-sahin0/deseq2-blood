@@ -8,6 +8,8 @@ __pycache__/
 
 # Python package: the compiled library and build leftovers
 /python/src/deseq2_blood/*.so
+/python/src/deseq2_blood/*.dylib
+/python/src/deseq2_blood/*.dll
 /python/build/
 /python/dist/
 *.egg-info/
