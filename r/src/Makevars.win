@@ -1,0 +1,2 @@
+# deseq2_blood.dll holds the Blood code; tools/build_r.sh makes it. R installs it beside this package's own DLL.
+PKG_LIBS = -L. -l:deseq2_blood.dll

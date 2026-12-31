@@ -18,5 +18,8 @@ __pycache__/
 /r/src/*.a
 /r/src/*.o
 /r/src/*.so
+/r/src/*.dll
+/r/tools/
+/package-r.*/
 *.Rcheck/
 /*.tar.gz

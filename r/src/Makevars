@@ -1,2 +1,2 @@
 # libdeseq2_blood.a holds the Blood code; tools/build_r.sh makes it. Its symbols stay private to this package.
-PKG_LIBS = libdeseq2_blood.a -Wl,--exclude-libs,ALL -lm -lpthread
+PKG_LIBS = libdeseq2_blood.a `uname | sed -e 's/^Darwin/-Wl,-exported_symbol,_R_init_deseq2blood/' -e 's/^Linux/-Wl,--exclude-libs,ALL/'` -lm -lpthread

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stops with a reason when the compiled Blood code is missing or was made for another system.
+made=$(cat tools/system 2> /dev/null); here=$(uname -sm)
+if test ! -f src/libdeseq2_blood.a; then
+    echo "The compiled Blood code is missing. Run tools/build_r.sh in the project folder first, or see"
+elif test "$made" != "$here"; then
+    echo "This package was made for $made, and this is $here. For the one you need, see"
+else
+    exit 0
+fi
+echo "https://github.com/arda-sahin0/deseq2-blood#install"
+exit 1

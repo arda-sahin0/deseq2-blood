@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stops with a reason when the compiled Blood code for Windows is missing.
+test -f src/deseq2_blood.dll && exit 0
+echo "This package was not made for Windows. For the one you need, see"
+echo "https://github.com/arda-sahin0/deseq2-blood#install"
+exit 1
