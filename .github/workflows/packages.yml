@@ -19,11 +19,11 @@ jobs:
       matrix:
         include:
           - name: Linux x86-64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
             archive: blood-0.0.28-linux-x86_64.tar.gz
             sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
           - name: Linux arm64
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
             archive: blood-0.0.28-linux-arm64.tar.gz
             sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
           - name: Mac arm64
@@ -52,7 +52,7 @@ jobs:
           curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v0.0.28/${{ matrix.archive }}"
           echo "${{ matrix.sha256 }}  ${{ matrix.archive }}" > sum
           if command -v sha256sum > /dev/null; then sha256sum -c sum; else shasum -a 256 -c sum; fi
-          case "${{ matrix.archive }}" in *.zip) unzip -q ./*.zip ;; *) tar xzf ./*.tar.gz ;; esac
+          case "${{ matrix.archive }}" in *.zip) python -m zipfile -e ./*.zip . ;; *) tar xzf ./*.tar.gz ;; esac
           find . -maxdepth 3 | head -30
           found=$(find "$PWD" -type f \( -name blood -o -name blood.exe \) | head -1)
           echo "BLOOD=$found" >> "$GITHUB_ENV"
@@ -62,6 +62,9 @@ jobs:
         run: |
           sh tools/build_python.sh
           ls -la python/src/deseq2_blood
+          if [ "$RUNNER_OS" = Linux ]; then
+              echo "needs glibc $(objdump -T python/src/deseq2_blood/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)"
+          fi
 
       - name: Test the Python package
         if: always()
