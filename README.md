@@ -28,8 +28,12 @@ Built with Blood 0.0.28. Blood is pre-alpha, so other versions may not compile t
 
 The [releases page](https://github.com/arda-sahin0/deseq2-blood/releases) has ready-made packages, which need
 neither Blood nor Clang. [python/README.md](python/README.md) and [r/README.md](r/README.md) show how to
-install them. They run on Linux x86-64 with glibc 2.34 or newer (Ubuntu 22.04 or later); the Python package also
-runs on Windows through WSL. The rest of this page is about the source code and the command line.
+install them. The Python package runs on Windows, on Macs with Apple silicon, and on Linux; the R package runs on
+Linux x86-64. The rest of this page is about the source code and the command line.
+
+GitHub builds and tests the library on all of these systems after every change to `main`
+([.github/workflows/packages.yml](.github/workflows/packages.yml)), and stops if any of them gives a different list of
+significant genes. On Bottomly, airway and a simulated study of 20,000 genes, every number was the same on all of them.
 
 ## Run the tests
 

@@ -17,17 +17,32 @@ It is an unofficial, early version. Do not use it for research yet.
 
 ## Install
 
-On Windows (with WSL):
+Windows, on Intel or AMD processors:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2_blood-0.1.0-py3-none-win_amd64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.2.0/deseq2_blood-0.2.0-py3-none-win_amd64.whl
 ```
 
-On Linux:
+Mac with Apple silicon, macOS 15 or later:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.1.0/deseq2_blood-0.1.0-py3-none-manylinux_2_34_x86_64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.2.0/deseq2_blood-0.2.0-py3-none-macosx_15_0_arm64.whl
 ```
+
+Linux on Intel or AMD processors, with glibc 2.34 or newer (such as Ubuntu 22.04 or later):
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.2.0/deseq2_blood-0.2.0-py3-none-manylinux_2_34_x86_64.whl
+```
+
+Linux on ARM processors, with the same glibc:
+
+```sh
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.2.0/deseq2_blood-0.2.0-py3-none-manylinux_2_34_aarch64.whl
+```
+
+It needs Python 3.10 or later. Macs with Intel processors are not supported. Blood calls its own Windows support
+experimental; this package passes the same tests there, and gives the same numbers, as on the other systems.
 
 ## Arguments
 
@@ -65,20 +80,17 @@ deseq2(counts, samples, "cell*drug", compare=pair, between=("cell", "B", "A"))  
 Use `between` to find genes that respond differently. Genes that are significant in one cell line but not in
 the other do not show that. With three interacting columns, `within` and `between` can be combined.
 
-## Requirements
-
-- **Linux x86-64** with glibc 2.34 or newer (Ubuntu 22.04 or later): works directly.
-- **Windows:** needs WSL with a distribution that has `python3`. The package runs the calculation there
-  by itself. If that is not your default distribution, set `DESEQ2_BLOOD_WSL` to its name.
-- macOS is not supported yet.
-
 ## Build and test
 
-The compiled library is not in Git. In Linux or WSL, with Blood 0.0.28 and Clang, from the project folder:
+The compiled library is not in Git. With Blood 0.0.28 and Clang 16 or newer, from the project folder (on Windows, in
+Git Bash, with `BLOOD` set to the path of `blood.exe`):
 
 ```sh
 sh tools/build_python.sh
 ```
+
+On Windows you can also build it in WSL, without Blood or Clang for Windows. The package then runs the calculation in
+WSL, which needs `python3` there; if that is not your default distribution, set `DESEQ2_BLOOD_WSL` to its name.
 
 Then, with the Python you want to use it from:
 

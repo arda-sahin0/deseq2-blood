@@ -7,7 +7,7 @@ import pandas as pd
 from . import _library
 
 __all__ = ["deseq2"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 _COLUMNS = ["baseMean", "log2FoldChange", "lfcSE", "stat", "pvalue", "padj", "dispersion", "shrunkLFC", "shrunkSD"]
 
