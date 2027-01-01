@@ -346,6 +346,42 @@ for recent ones.
 To repeat it in Ubuntu, build with `blood build deseq2.main.main --opt 3 -o deseq2`, make inputs with
 `bench/make_input.py`, then run `bench/run.py --cores 8`.
 
+## Compared with glmGamPoi and PyDESeq2
+
+Two other ways to get DESeq2's analysis faster or without R: [glmGamPoi](https://bioconductor.org/packages/glmGamPoi),
+a fitting method that DESeq2 can use, and [PyDESeq2](https://github.com/owkin/PyDESeq2), a version in Python. Seconds
+for the analysis alone, with the published 0.4.0 packages, on the computer and simulated data above:
+
+| Samples | This port in R, 1 core | DESeq2, 1 core | DESeq2 with glmGamPoi, 1 core | This port in Python, 8 threads | PyDESeq2, 8 processes |
+|---|---|---|---|---|---|
+| 6 | 0.34 | 8.9 | 11.4 | 0.08 | 18.9 |
+| 24 | 0.73 | 10.8 | 13.9 | 0.20 | 20.8 |
+| 100 | 2.7 | 20.3 | 17.0 | 0.39 | 21.8 |
+| 400 | 9.5 | 51.1 | 28.5 | 1.8 | 56.9 |
+
+The R columns are from Ubuntu (WSL), the Python ones from Windows, where starting processes is slow; PyDESeq2 may do
+better on Linux. On one core it took 88 to 153 s for 6 to 100 samples. Means of 2 runs, or a single run for 400 samples and
+for PyDESeq2 on one core. The lead over glmGamPoi shrinks as studies grow: 34 times at 6 samples, 3 times at 400.
+
+Genes with an adjusted p-value below 0.1, and in brackets how many DESeq2 1.46.0 alone / the other tool alone found:
+
+| Study | DESeq2 | This port | PyDESeq2 0.7.0 | glmGamPoi 1.18.0 |
+|---|---|---|---|---|
+| Simulated, 6 samples | 754 | 754 (0 / 0) | 754 (0 / 0) | 809 (110 / 165) |
+| Simulated, 24 samples | 1,680 | 1,680 (0 / 0) | 1,679 (1 / 0) | 1,807 (51 / 178) |
+| Simulated, 100 samples | 2,303 | 2,303 (0 / 0) | 2,303 (0 / 0) | 2,480 (12 / 189) |
+| Simulated, 400 samples | 2,773 | 2,773 (0 / 0) | 2,773 (0 / 0) | 2,955 (8 / 190) |
+| Bottomly, with batch | 2,472 | 2,472 (0 / 0) | 2,492 (0 / 20) | 2,736 (65 / 329) |
+| airway, with cell line | 4,819 | 4,819 (0 / 0) | 4,648 (278 / 107) | 7,152 (0 / 2,333) |
+| cheung | 24 | 24 (0 / 0) | 24 (0 / 0) | 13 (12 / 1) |
+
+A different list is not a wrong one: glmGamPoi uses another test (a likelihood ratio test, as DESeq2's help advises for
+it) and does not filter outliers. In the two smallest simulated studies, where the truth is known, 26% and 18% of its genes were
+false, against 14% and 11% of DESeq2's and this port's. But those studies contain planted outliers, which
+favours DESeq2's method.
+
+`bench/run_r_tools.R` and `bench/run_pydeseq2.py` time the tools, and `bench/compare_tools.py` compares their genes.
+
 ## Real data
 
 | Study | Samples | Design | Significant genes (R and Blood) | Blood, 1 core / all | R, analysis only |
