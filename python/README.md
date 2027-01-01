@@ -55,7 +55,8 @@ python -m deseq2_blood.app
 
 1. Choose a table of raw counts and a table of samples. Tabs, commas, semicolons or spaces may separate the columns, and
    the files may be compressed with gzip. The output of featureCounts works too. There is example data to try.
-2. Choose the two groups to compare, and anything to correct for, such as the batch.
+2. Choose the two groups to compare, and anything to correct for, such as the batch. A list of your samples shows which
+   group each one is in.
 3. Look through the volcano plot, the PCA plot and the table of genes, and save them as images and a CSV file.
 
 The files stay on your computer: the page comes from the app itself, loads nothing from the internet, and other computers

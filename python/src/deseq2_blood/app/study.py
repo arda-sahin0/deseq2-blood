@@ -104,7 +104,8 @@ class Study:
                 "cells": cells.tolist(),
                 "complete": not cells.isin(_MISSING).any().item(),
             })
-        return {"genes": len(self.counts), "samples": list(self.counts.columns), "columns": columns, "notes": self.notes}
+        return {"genes": len(self.counts), "samples": list(self.counts.columns), "reads": self.counts.sum().tolist(),
+                "columns": columns, "notes": self.notes}
 
     def run(self, column, group, reference, adjust=(), alpha=0.05, fold=1.0):
         """Compares two groups of a column. `adjust` has pairs of a column and whether it is a measurement."""

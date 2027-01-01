@@ -36,47 +36,75 @@ const shown = { genes: String, mean: number, change: number, shrunk: number, p: 
 
 // ---- Files
 
-async function open(path, body, headers) {
+// What is on the screen: choosing the files, choosing the comparison, or the results of one.
+function show(stage) {
+  find("files").hidden = stage !== "files";
+  find("comparison").hidden = stage === "files";
+  find("preview").hidden = stage !== "comparison";
+  find("results").hidden = stage !== "results";
+}
+
+async function open(path, body, headers, names) {
   const turn = ++opening;
   complain();
-  find("loaded").textContent = "Reading the files…";
+  find("reading").textContent = "Reading the files…";
   try {
     const answer = await (await ask(path, body, headers)).json();
     if (turn !== opening) return;
-    study = answer;
+    if (!answer.columns.some((c) => canCompare(c, answer))) throw new Error("The samples file has no column that puts the samples into two or more groups.");
+    study = { ...answer, title: names };
     result = null;
-    find("results").hidden = true;
-    find("empty").hidden = false;
-    find("empty-title").textContent = "The files are ready";
-    find("empty-text").textContent = "Choose which groups to compare, then run the analysis.";
     setUp();
   } catch (problem) {
-    if (turn !== opening) return;
-    study = null;
-    find("loaded").replaceChildren();
-    find("comparison").hidden = true;
-    complain(problem);
+    if (turn === opening) complain(problem);
+  } finally {
+    if (turn === opening) find("reading").textContent = "";
   }
 }
 
-function openFiles() {
+function pickFile() {
   const counts = find("counts").files[0], samples = find("samples").files[0];
-  if (counts && samples) open("/api/files", new Blob([counts, samples]), { "X-Counts-Size": String(counts.size) });
+  nameFiles();
+  if (counts && samples) open("/api/files", new Blob([counts, samples]), { "X-Counts-Size": String(counts.size) }, `${counts.name} and ${samples.name}`);
+}
+
+function nameFiles() {
+  for (const id of ["counts", "samples"]) {
+    const file = find(id).files[0];
+    find(`${id}-name`).textContent = file ? file.name : "or drop it here";
+    find(id).parentNode.classList.toggle("chosen", Boolean(file));
+  }
+}
+
+function forgetFiles() {
+  find("counts").value = find("samples").value = "";
+  nameFiles();
 }
 
 function setUp() {
-  const lines = [`${plural(study.genes, "gene")} and ${plural(study.samples.length, "sample")}.`, ...study.notes];
-  find("loaded").replaceChildren(...lines.map((text) => Object.assign(document.createElement("p"), { textContent: text })));
-  const usable = study.columns.filter(canCompare);
-  find("comparison").hidden = !usable.length;
-  if (!usable.length) return complain(new Error("The samples file has no column that puts the samples into two or more groups."));
+  find("loaded").textContent = [`${study.title}: ${plural(study.genes, "gene")} and ${plural(study.samples.length, "sample")}.`, ...study.notes].join(" ");
+  const usable = study.columns.filter((c) => canCompare(c));
   const likely = usable.find((c) => /cond|treat|group|geno|disease|status/i.test(c.name)) || usable[0];
   fill(find("column"), usable.map((c) => [c.id, c.name]), likely.id);
   pickColumn();
+  show("comparison");
+}
+
+function listSamples() {
+  const cell = (tag, text) => Object.assign(document.createElement(tag), { textContent: text }), column = chosenColumn();
+  const group = find("group").value, reference = find("reference").value;
+  document.querySelector("#preview thead tr").replaceChildren(...["Sample", "Group", "Reads", ...study.columns.filter((c) => c !== column).map((c) => c.name)].map((text) => cell("th", text)));
+  document.querySelector("#preview tbody").replaceChildren(...study.samples.map((name, i) => {
+    const row = document.createElement("tr"), mine = document.createElement("td"), dot = document.createElement("i"), g = column.cells[i];
+    dot.className = `dot ${g === group ? "group" : g === reference ? "reference" : ""}`;
+    mine.append(dot, g);
+    row.append(cell("td", name), mine, cell("td", count(study.reads[i])), ...study.columns.filter((c) => c !== column).map((c) => cell("td", c.cells[i])));
+    return row;
+  }));
 }
 
 const groupsOf = (c) => Object.keys(c.groups);
-const canCompare = (c) => c.complete && groupsOf(c).length > 1 && groupsOf(c).length < study.samples.length;
+const canCompare = (c, of = study) => c.complete && groupsOf(c).length > 1 && groupsOf(c).length < of.samples.length;
 const canAdjust = (c) => c.complete && groupsOf(c).length > 1 && (c.number || canCompare(c));
 const chosenColumn = () => study.columns[find("column").value];
 
@@ -128,6 +156,7 @@ function settings() {
 }
 
 function changed() {
+  listSamples();
   if (result) find("stale").hidden = JSON.stringify(settings()) === result.made;
 }
 
@@ -157,8 +186,7 @@ async function run() {
 function showResult() {
   const { group, reference, kinds, adjust, alpha, fold, files } = result;
   const up = kinds.filter((k) => k === 2).length, down = kinds.filter((k) => k === 1).length;
-  find("empty").hidden = true;
-  find("results").hidden = false;
+  show("results");
   find("stale").hidden = true;
   find("headline").textContent = up + down
     ? `${plural(up + down, "gene")} ${up + down === 1 ? "differs" : "differ"} between ${group} and ${reference}`
@@ -236,7 +264,7 @@ function listGenes() {
 function showPage() {
   const { rows, sort, down } = view, pages = Math.max(1, Math.ceil(rows.length / ROWS));
   view.page = Math.min(Math.max(view.page, 0), pages - 1);
-  const head = document.querySelector("thead tr"), body = document.querySelector("tbody");
+  const head = document.querySelector("#genes thead tr"), body = document.querySelector("#genes tbody");
   if (!head.children.length) {
     head.append(...COLUMNS.map(([name, title]) => {
       const cell = document.createElement("th"), button = document.createElement("button");
@@ -277,21 +305,34 @@ function showPage() {
   find("page").textContent = `Page ${count(view.page + 1)} of ${count(pages)}`;
   find("previous").disabled = view.page === 0;
   find("next").disabled = view.page >= pages - 1;
+  document.querySelector("#genes .scroll").scrollTop = 0;
 }
 
 // Marks a gene in the plot and goes to its row in the table.
 function choose(i) {
+  const box = document.querySelector("#genes .scroll"), before = box.scrollTop;
   volcano.mark(i);
   if (!view.rows.includes(i)) { find("search").value = ""; find("only").checked = false; listGenes(); }
   view.page = Math.floor(view.rows.indexOf(i) / ROWS);
   showPage();
+  // Where the table scrolls on its own, moves it only if the row is out of sight.
+  const row = document.querySelector("#genes tr.chosen"), head = document.querySelector("#genes thead").offsetHeight;
+  const seen = row.offsetTop >= before + head && row.offsetTop + row.offsetHeight <= before + box.clientHeight;
+  box.scrollTop = seen ? before : row.offsetTop - box.clientHeight / 2;
 }
 
 // ---- Events
 
-find("counts").addEventListener("change", openFiles);
-find("samples").addEventListener("change", openFiles);
-find("example").addEventListener("click", () => { find("counts").value = find("samples").value = ""; open("/api/example", ""); });
+for (const id of ["counts", "samples"]) {
+  const input = find(id);
+  input.addEventListener("change", pickFile);
+  for (const [name, over] of [["dragenter", true], ["dragleave", false], ["drop", false]]) input.addEventListener(name, () => input.parentNode.classList.toggle("over", over));
+}
+// A file dropped next to the two boxes would otherwise replace this page.
+for (const name of ["dragover", "drop"]) addEventListener(name, (event) => { if (event.target.type !== "file") event.preventDefault(); });
+find("example").addEventListener("click", () => { forgetFiles(); open("/api/example", "", {}, "Simulated example data"); });
+find("change").addEventListener("click", () => { complain(); forgetFiles(); find("keep").hidden = false; show("files"); });
+find("keep").addEventListener("click", () => { opening++; complain(); find("reading").textContent = ""; show(result ? "results" : "comparison"); });
 find("column").addEventListener("change", pickColumn);
 find("swap").addEventListener("click", () => {
   const group = find("group").value;
@@ -305,7 +346,7 @@ find("search").addEventListener("input", () => { view.page = 0; listGenes(); });
 find("only").addEventListener("change", () => { view.page = 0; listGenes(); });
 find("previous").addEventListener("click", () => { view.page--; showPage(); });
 find("next").addEventListener("click", () => { view.page++; showPage(); });
-document.querySelector("tbody").addEventListener("click", (event) => { const row = event.target.closest("tr"); if (row) choose(Number(row.dataset.gene)); });
+document.querySelector("#genes tbody").addEventListener("click", (event) => { const row = event.target.closest("tr"); if (row) choose(Number(row.dataset.gene)); });
 find("save-table").addEventListener("click", async () => {
   complain();
   try {

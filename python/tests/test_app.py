@@ -76,6 +76,7 @@ def test_pca_separates_the_samples(mixed):
 def test_describes_the_columns(mixed):
     told = mixed.describe()
     assert told["genes"] == 400 and len(told["samples"]) == 16 and told["notes"] == []
+    assert told["reads"] == pd.read_csv(io.BytesIO(COUNTS), sep="\t", index_col=0).sum().tolist()
     assert [(c["name"], c["number"], c["looks_measured"]) for c in told["columns"]] == [
         ("batch", False, False), ("age", True, True), ("condition", False, False)]
     assert told["columns"][CONDITION]["groups"] == {"ctl": 6, "low": 5, "high": 5}

@@ -14,89 +14,120 @@
   <h1>deseq2-blood</h1>
   <p>Early, unofficial version. Not for research yet.</p>
 </header>
-<div class="layout">
+<main>
 <form id="setup" aria-label="Set up the analysis">
-  <section>
-    <h2>Files</h2>
-    <label for="counts">Counts</label>
-    <input type="file" id="counts" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="counts-help">
-    <p class="help" id="counts-help">Raw read counts: one row per gene, one column per sample.</p>
-    <label for="samples">Samples</label>
-    <input type="file" id="samples" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="samples-help">
-    <p class="help" id="samples-help">One row per sample, with its group and anything else you know about it.</p>
-    <p class="help apart">Your files stay on this computer. <button type="button" class="link" id="example">Try simulated example data</button></p>
-    <div id="loaded" role="status"></div>
-  </section>
-  <section id="comparison" hidden>
-    <h2>Comparison</h2>
-    <label for="column">Compare the groups of</label>
-    <select id="column"></select>
-    <div class="pair">
-      <div><label for="group"><i class="dot group"></i>Group</label><select id="group"></select></div>
-      <div><label for="reference"><i class="dot reference"></i>Compared with</label><select id="reference"></select></div>
+  <section id="files">
+    <h2>Find the genes that differ between two groups of samples</h2>
+    <p class="lead">Choose two tables to start. CSV and tab-separated files work, also compressed with gzip. Your files stay on this computer.</p>
+    <div class="choices">
+      <div class="card file">
+        <h3><label for="counts">Counts</label></h3>
+        <p id="counts-help">Raw read counts: one row per gene, one column per sample.</p>
+        <table aria-hidden="true">
+          <tr><th>gene</th><th>sample1</th><th>sample2</th><th>sample3</th><th>sample4</th></tr>
+          <tr><td>GeneA</td><td>105</td><td>98</td><td>310</td><td>287</td></tr>
+          <tr><td>GeneB</td><td>0</td><td>2</td><td>1</td><td>0</td></tr>
+          <tr><td>GeneC</td><td>1840</td><td>2012</td><td>1795</td><td>1903</td></tr>
+          <tr><td>…</td><td></td><td></td><td></td><td></td></tr>
+        </table>
+        <p class="pick"><span class="button">Choose file</span><span id="counts-name">or drop it here</span></p>
+        <input type="file" id="counts" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="counts-help counts-name">
+      </div>
+      <div class="card file">
+        <h3><label for="samples">Samples</label></h3>
+        <p id="samples-help">One row per sample, with its group and anything else you know about it.</p>
+        <table aria-hidden="true">
+          <tr><th>sample</th><th>condition</th><th>batch</th></tr>
+          <tr><td>sample1</td><td>control</td><td>1</td></tr>
+          <tr><td>sample2</td><td>control</td><td>2</td></tr>
+          <tr><td>sample3</td><td>treated</td><td>1</td></tr>
+          <tr><td>sample4</td><td>treated</td><td>2</td></tr>
+        </table>
+        <p class="pick"><span class="button">Choose file</span><span id="samples-name">or drop it here</span></p>
+        <input type="file" id="samples" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="samples-help samples-name">
+      </div>
     </div>
-    <p><button type="button" class="link" id="swap">Swap the two</button></p>
+    <p class="row">
+      <button type="button" id="example">Try simulated example data</button>
+      <button type="button" id="keep" hidden>Keep the current files</button>
+      <span id="reading" role="status"></span>
+    </p>
+  </section>
+  <section id="comparison" class="card" hidden>
+    <div class="row">
+      <p id="loaded"></p>
+      <button type="button" class="link" id="change">Change files</button>
+    </div>
+    <div class="fields">
+      <div><label for="column">Compare the groups of</label><select id="column"></select></div>
+      <div><label for="group"><i class="dot group"></i>Group</label><select id="group"></select></div>
+      <button type="button" id="swap">Swap</button>
+      <div><label for="reference"><i class="dot reference"></i>Compared with</label><select id="reference"></select></div>
+      <div><label for="alpha">Adjusted p-value below</label><select id="alpha"><option>0.01</option><option selected>0.05</option><option>0.1</option></select></div>
+      <div>
+        <label for="fold">Test for</label>
+        <select id="fold">
+          <option value="1">any change</option>
+          <option value="1.2">more than 1.2 times</option>
+          <option value="1.5">more than 1.5 times</option>
+          <option value="2">more than 2 times</option>
+        </select>
+      </div>
+      <button id="run">Run analysis</button>
+    </div>
     <fieldset id="adjust-box">
       <legend>Correct for</legend>
       <div id="adjust"></div>
       <p class="help" id="unusable"></p>
     </fieldset>
-    <label for="alpha">Significant if the adjusted p-value is below</label>
-    <select id="alpha"><option>0.01</option><option selected>0.05</option><option>0.1</option></select>
-    <label for="fold">Test for</label>
-    <select id="fold">
-      <option value="1">any change</option>
-      <option value="1.2">a change of more than 1.2 times</option>
-      <option value="1.5">a change of more than 1.5 times</option>
-      <option value="2">a change of more than 2 times</option>
-    </select>
-    <button id="run">Run analysis</button>
   </section>
   <div id="problem" role="alert"></div>
 </form>
-<main>
-  <div id="empty">
-    <h2 id="empty-title">Find the genes that differ between two groups of samples</h2>
-    <p id="empty-text">Choose a counts file and a samples file to start. CSV and tab-separated files work, also compressed with gzip.</p>
+<section id="preview" class="card" hidden>
+  <h2>Your samples</h2>
+  <p class="help">Check that each sample is in the right group, then run the analysis.</p>
+  <div class="scroll"><table><thead><tr></tr></thead><tbody></tbody></table></div>
+</section>
+<div id="results" hidden>
+  <div class="headline">
+    <div><h2 id="headline" tabindex="-1"></h2><p id="details"></p></div>
+    <button type="button" id="save-table">Save table (CSV)</button>
   </div>
-  <div id="results" hidden>
-    <div class="headline">
-      <div><h2 id="headline" tabindex="-1"></h2><p id="details"></p></div>
-      <button type="button" id="save-table">Save table (CSV)</button>
-    </div>
-    <p id="stale" class="note" hidden>You changed the settings. Run the analysis again to update these results.</p>
-    <p id="warning" class="note" hidden></p>
-    <div class="plots">
-      <figure id="volcano">
-        <figcaption><h3>Volcano plot</h3><button type="button" class="link save">Save image</button></figcaption>
-        <div class="legend"></div>
-        <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
-      </figure>
-      <figure id="pca">
-        <figcaption><h3>PCA of the samples</h3><button type="button" class="link save">Save image</button></figcaption>
-        <div class="legend"></div>
-        <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
-      </figure>
-    </div>
-    <section id="genes">
-      <div class="filters">
+  <p id="stale" class="note" hidden>You changed the settings. Run the analysis again to update these results.</p>
+  <p id="warning" class="note" hidden></p>
+  <div class="panes">
+    <figure id="volcano" class="card">
+      <figcaption><h3>Volcano plot</h3><button type="button" class="link save">Save image</button></figcaption>
+      <div class="legend"></div>
+      <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
+    </figure>
+    <figure id="pca" class="card">
+      <figcaption><h3>PCA of the samples</h3><button type="button" class="link save">Save image</button></figcaption>
+      <div class="legend"></div>
+      <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
+    </figure>
+    <section id="genes" class="card">
+      <div class="row">
         <label for="search" class="hidden">Search genes</label>
         <input type="search" id="search" placeholder="Search genes" autocomplete="off" spellcheck="false">
         <label class="check"><input type="checkbox" id="only"> Only significant genes</label>
         <span id="shown" role="status"></span>
       </div>
       <div class="scroll"><table><thead><tr></tr></thead><tbody></tbody></table></div>
-      <div class="pages">
+      <div class="row">
         <button type="button" id="previous">Previous</button>
         <button type="button" id="next">Next</button>
         <span id="page"></span>
       </div>
-      <p class="help">Fold changes are log2: 1 is twice as high in the first group, −1 is half. Shrunken ones are pulled toward zero where
-        the data are weak, which suits ranking. A dash means DESeq2 gives no value: for the p-value because of an outlier or no reads,
-        and for the adjusted one also when there are too few reads.</p>
+      <details>
+        <summary>What the columns mean</summary>
+        <p class="help">Fold changes are log2: 1 is twice as high in the first group, −1 is half. Shrunken ones are pulled toward zero
+          where the data are weak, which suits ranking. A dash means DESeq2 gives no value: for the p-value because of an outlier or
+          no reads, and for the adjusted one also when there are too few reads.</p>
+      </details>
     </section>
   </div>
-</main>
 </div>
+</main>
 </body>
 </html>
