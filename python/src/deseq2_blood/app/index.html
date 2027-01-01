@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>deseq2-blood</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/plots.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>deseq2-blood</h1>
+  <p>Early, unofficial version. Not for research yet.</p>
+</header>
+<div class="layout">
+<form id="setup" aria-label="Set up the analysis">
+  <section>
+    <h2>Files</h2>
+    <label for="counts">Counts</label>
+    <input type="file" id="counts" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="counts-help">
+    <p class="help" id="counts-help">Raw read counts: one row per gene, one column per sample.</p>
+    <label for="samples">Samples</label>
+    <input type="file" id="samples" accept=".csv,.tsv,.txt,.tab,.gz" aria-describedby="samples-help">
+    <p class="help" id="samples-help">One row per sample, with its group and anything else you know about it.</p>
+    <p class="help apart">Your files stay on this computer. <button type="button" class="link" id="example">Try simulated example data</button></p>
+    <div id="loaded" role="status"></div>
+  </section>
+  <section id="comparison" hidden>
+    <h2>Comparison</h2>
+    <label for="column">Compare the groups of</label>
+    <select id="column"></select>
+    <div class="pair">
+      <div><label for="group"><i class="dot group"></i>Group</label><select id="group"></select></div>
+      <div><label for="reference"><i class="dot reference"></i>Compared with</label><select id="reference"></select></div>
+    </div>
+    <p><button type="button" class="link" id="swap">Swap the two</button></p>
+    <fieldset id="adjust-box">
+      <legend>Correct for</legend>
+      <div id="adjust"></div>
+      <p class="help" id="unusable"></p>
+    </fieldset>
+    <label for="alpha">Significant if the adjusted p-value is below</label>
+    <select id="alpha"><option>0.01</option><option selected>0.05</option><option>0.1</option></select>
+    <label for="fold">Test for</label>
+    <select id="fold">
+      <option value="1">any change</option>
+      <option value="1.2">a change of more than 1.2 times</option>
+      <option value="1.5">a change of more than 1.5 times</option>
+      <option value="2">a change of more than 2 times</option>
+    </select>
+    <button id="run">Run analysis</button>
+  </section>
+  <div id="problem" role="alert"></div>
+</form>
+<main>
+  <div id="empty">
+    <h2 id="empty-title">Find the genes that differ between two groups of samples</h2>
+    <p id="empty-text">Choose a counts file and a samples file to start. CSV and tab-separated files work, also compressed with gzip.</p>
+  </div>
+  <div id="results" hidden>
+    <div class="headline">
+      <div><h2 id="headline" tabindex="-1"></h2><p id="details"></p></div>
+      <button type="button" id="save-table">Save table (CSV)</button>
+    </div>
+    <p id="stale" class="note" hidden>You changed the settings. Run the analysis again to update these results.</p>
+    <p id="warning" class="note" hidden></p>
+    <div class="plots">
+      <figure id="volcano">
+        <figcaption><h3>Volcano plot</h3><button type="button" class="link save">Save image</button></figcaption>
+        <div class="legend"></div>
+        <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
+      </figure>
+      <figure id="pca">
+        <figcaption><h3>PCA of the samples</h3><button type="button" class="link save">Save image</button></figcaption>
+        <div class="legend"></div>
+        <div class="canvas"><canvas tabindex="0" role="img"></canvas><div class="tip" hidden></div></div>
+      </figure>
+    </div>
+    <section id="genes">
+      <div class="filters">
+        <label for="search" class="hidden">Search genes</label>
+        <input type="search" id="search" placeholder="Search genes" autocomplete="off" spellcheck="false">
+        <label class="check"><input type="checkbox" id="only"> Only significant genes</label>
+        <span id="shown" role="status"></span>
+      </div>
+      <div class="scroll"><table><thead><tr></tr></thead><tbody></tbody></table></div>
+      <div class="pages">
+        <button type="button" id="previous">Previous</button>
+        <button type="button" id="next">Next</button>
+        <span id="page"></span>
+      </div>
+      <p class="help">Fold changes are log2: 1 is twice as high in the first group, −1 is half. Shrunken ones are pulled toward zero where
+        the data are weak, which suits ranking. A dash means DESeq2 gives no value: for the p-value because of an outlier or no reads,
+        and for the adjusted one also when there are too few reads.</p>
+    </section>
+  </div>
+</main>
+</div>
+</body>
+</html>

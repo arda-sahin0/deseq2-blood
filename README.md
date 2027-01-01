@@ -230,6 +230,12 @@ genes were the same as DESeq2's in all 96 cases.
 shows how to build, install and use it. It calls the same code through `library.blood`, which exports the
 analysis as a C function that other languages can use too.
 
+## Use without code
+
+The Python package has a small app that opens in your web browser: choose your files and two groups, and it shows a
+volcano plot, a PCA plot and a table of genes that you can search and save. Everything stays on your computer. It comes
+with the release after 0.5.0; the [Python guide](python/README.md#the-app) has the details.
+
 ## Use from R
 
 `deseq2blood::deseq2()` takes the same inputs as DESeq2, including a `DESeqDataSet`, and returns a data

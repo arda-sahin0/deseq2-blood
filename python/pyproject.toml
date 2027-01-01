@@ -12,6 +12,9 @@ license-files = ["COPYING", "COPYING.LESSER", "BLOOD-NOTICES.txt"]
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas>=2"]
 
+[project.scripts]
+deseq2-blood = "deseq2_blood.app:main"
+
 [project.urls]
 Source = "https://github.com/arda-sahin0/deseq2-blood"
 
@@ -20,3 +23,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 deseq2_blood = ["*.so", "*.dylib", "*.dll"]
+"deseq2_blood.app" = ["*.html", "*.css", "*.js", "*.svg", "*.tsv"]

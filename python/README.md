@@ -44,6 +44,25 @@ pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0
 It needs Python 3.10 or later. Macs with Intel processors are not supported. Blood calls its own Windows support
 experimental; this package passes the same tests there, and gives the same numbers, as on the other systems.
 
+## The app
+
+For people who would rather not write code, the package has a small app. It is not in version 0.5.0, and comes with the
+next release. Start it in a terminal, and it opens in your web browser:
+
+```sh
+python -m deseq2_blood.app
+```
+
+1. Choose a table of raw counts and a table of samples. Tabs, commas, semicolons or spaces may separate the columns, and
+   the files may be compressed with gzip. The output of featureCounts works too. There is example data to try.
+2. Choose the two groups to compare, and anything to correct for, such as the batch.
+3. Look through the volcano plot, the PCA plot and the table of genes, and save them as images and a CSV file.
+
+The files stay on your computer: the page comes from the app itself, loads nothing from the internet, and other computers
+cannot open it. The numbers are those of `deseq2(..., shrink=True)`, with a cutoff of 0.05 unless you choose another
+and with measurements such as age centered and scaled.
+Interactions, comparisons of three or more groups at once, and Salmon and kallisto results need the functions below.
+
 ## Arguments
 
 - **counts:** raw whole-number counts, not normalised ones. If your samples are the rows, pass `counts.T`.
