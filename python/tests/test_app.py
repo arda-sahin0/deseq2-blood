@@ -194,3 +194,10 @@ def test_forgets_old_files(server):
     for _ in range(4):
         send(server, "POST", "/api/example", X_Key=server.key)
     assert first not in server.studies and len(server.studies) == 4
+
+
+def test_starts_without_looking_up_its_own_name(monkeypatch):
+    def look_up(*_):
+        raise AssertionError("this can take half a minute on a Mac")
+    monkeypatch.setattr("socket.getfqdn", look_up)
+    Server().server_close()

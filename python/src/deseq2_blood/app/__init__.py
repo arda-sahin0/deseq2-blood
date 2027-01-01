@@ -11,6 +11,7 @@ import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 from .. import __version__
 from .study import Study
@@ -35,6 +36,11 @@ class Server(ThreadingHTTPServer):
         self.key = secrets.token_urlsafe(24)
         self.studies = {}
         self.lock = threading.Lock()
+
+    def server_bind(self):
+        # Without HTTPServer's look-up of this computer's full name, which can take half a minute on a Mac.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
     @property
     def address(self):
