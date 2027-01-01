@@ -1,4 +1,8 @@
 /* Passes R's vectors to the Blood functions deseq2_run and deseq2_vst (see library.blood) and back. */
+#if defined(_WIN32) && defined(__x86_64__)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -20,8 +24,15 @@ extern int32_t deseq2_vst(
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg(void);
 
-/* On Linux with an Intel or AMD processor the library holds the same code again, faster, for processors with AVX2 (see
-   tools/build_r.sh). The answers are identical. */
+/* For Intel and AMD processors with AVX2 there is the same code again, but faster (see tools/build_r.sh): on Linux in the
+   same library, and on Windows in a second DLL. The answers are identical. PICK chooses. */
+static int fast_allowed = 1;
+#if defined(__x86_64__) && (defined(__linux__) || defined(_WIN32))
+static int has_avx2(void) {
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("fma");
+}
+#endif
 #if defined(__linux__) && defined(__x86_64__)
 extern int32_t deseq2_run_v3(
     const uint64_t *counts, size_t counts_len, const double *lengths, size_t lengths_len, const uint8_t *samples, size_t samples_len,
@@ -34,12 +45,40 @@ extern int32_t deseq2_vst_v3(
     uint64_t most, uint64_t threads, double *values, size_t values_len,
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg_v3(void);
-#define PICK(name) (has_avx2() ? name##_v3 : name)
-static int has_avx2(void) {
-    __builtin_cpu_init();
-    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("fma");
+static int use_fast(void) { return fast_allowed && has_avx2(); }
+static void load_fast(void) {}
+#define PICK(name) (use_fast() ? name##_v3 : name)
+#elif defined(_WIN32) && defined(__x86_64__)
+static struct {
+    __typeof__(&deseq2_run) deseq2_run;
+    __typeof__(&deseq2_vst) deseq2_vst;
+    __typeof__(&blood_last_trap_msg) blood_last_trap_msg;
+} fast;
+static int fast_loaded = 0;
+static int use_fast(void) { return fast_allowed && fast_loaded; }
+/* Loads deseq2_blood_v3.dll from the folder this DLL is in. If anything is missing, the other one is used. */
+static void load_fast(void) {
+    static const wchar_t name[] = L"deseq2_blood_v3.dll";
+    wchar_t path[4096];
+    HMODULE self, library;
+    if (!has_avx2()) return;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR) &fast, &self)) return;
+    DWORD length = GetModuleFileNameW(self, path, 4096);
+    if (length == 0 || length >= 4096) return;
+    while (length > 0 && path[length - 1] != L'\\' && path[length - 1] != L'/') length--;
+    if (length == 0 || length + sizeof name / sizeof *name > 4096) return;
+    memcpy(path + length, name, sizeof name);
+    library = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!library) return;
+    fast.deseq2_run = (__typeof__(&deseq2_run)) (void *) GetProcAddress(library, "deseq2_run");
+    fast.deseq2_vst = (__typeof__(&deseq2_vst)) (void *) GetProcAddress(library, "deseq2_vst");
+    fast.blood_last_trap_msg = (__typeof__(&blood_last_trap_msg)) (void *) GetProcAddress(library, "blood_last_trap_msg");
+    fast_loaded = fast.deseq2_run && fast.deseq2_vst && fast.blood_last_trap_msg;
 }
+#define PICK(name) (use_fast() ? fast.name : name)
 #else
+static int use_fast(void) { return 0; }
+static void load_fast(void) {}
 #define PICK(name) name
 #endif
 
@@ -129,11 +168,19 @@ static SEXP call_vst(SEXP counts, SEXP lengths, SEXP texts, SEXP most, SEXP thre
     return result;
 }
 
+/* For the tests: allows the faster code or not, and returns whether it will be used. */
+static SEXP allow_fast(SEXP allow) {
+    fast_allowed = Rf_asLogical(allow) == TRUE;
+    return Rf_ScalarLogical(use_fast());
+}
+
 static const R_CallMethodDef methods[] = {
-    {"call_blood", (DL_FUNC) &call_blood, 7}, {"call_vst", (DL_FUNC) &call_vst, 5}, {NULL, NULL, 0}};
+    {"call_blood", (DL_FUNC) &call_blood, 7}, {"call_vst", (DL_FUNC) &call_vst, 5}, {"allow_fast", (DL_FUNC) &allow_fast, 1},
+    {NULL, NULL, 0}};
 
 void R_init_deseq2blood(DllInfo *dll) {
     R_registerRoutines(dll, NULL, methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
     R_forceSymbols(dll, TRUE);
+    load_fast();
 }

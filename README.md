@@ -396,9 +396,8 @@ favours DESeq2's method.
 
 ### Newer processors
 
-The Python packages for Intel and AMD, and the R package on Linux, hold the compiled code twice: once for any processor,
-and once for those with AVX2, which most made since about 2015 have. They pick one when they run, and the answers are
-identical. In R, for 20,000 genes (medians of 3 runs):
+The packages for Intel and AMD processors hold the compiled code twice: once for any processor, and once for those with AVX2, which most made since about 2015 have. They pick one when they run, and the answers are
+identical. In R on Linux, for 20,000 genes (medians of 3 runs):
 
 | Samples, threads | For any processor | With AVX2 |
 |---|---|---|
@@ -410,7 +409,8 @@ identical. In R, for 20,000 genes (medians of 3 runs):
 Together with the changes above, the R package on Linux took 4.1 s for 400 samples on one core where 0.4.0 took 8.1 s, timed
 one after the other.
 
-The R package for Windows has only the first kind so far. Macs need no second kind.
+R on Windows gets the second kind after version 0.5.0. On a Windows computer of GitHub's, 400 samples took 5.1 s with it and
+6.9 s without, on one core. Macs need no second kind.
 
 ## Compared with C++
 

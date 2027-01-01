@@ -2,8 +2,9 @@
 # Compiles the Blood code for the R package, for the system it runs on: Linux, a Mac with Apple silicon, or
 # Windows (in Git Bash). Needs Blood 0.0.28 and Clang; BLOOD says where Blood is.
 # On Windows it makes a DLL, because R's compiler there cannot link what Blood's compiler makes.
-# On Linux with an Intel or AMD processor the library holds the code twice: for any processor, and faster for those with
-# AVX2, in functions whose names end in _v3. call_blood.c picks one. Their answers are identical.
+# For Intel and AMD it makes the code twice: for any processor, and faster for those with AVX2. call_blood.c picks one,
+# and their answers are identical. On Windows the faster one is a second DLL, deseq2_blood_v3.dll.
+# On Linux both are in one library, and the names of the faster functions end in _v3.
 cd "$(dirname "$0")/.." || exit 1
 case "$(uname -s)" in
     MINGW* | MSYS*) kind=cdylib; file=deseq2_blood.dll; system=Windows ;;
@@ -12,7 +13,8 @@ esac
 mkdir -p r/tools && echo "$system" > r/tools/system
 make() { BLOOD_CPU=$1 "${BLOOD:-$HOME/.blood/bin/blood}" build deseq2.library --emit $kind --opt 3 -o "$2"; }
 if [ "$system" != "Linux x86_64" ]; then
-    make generic "r/src/$file"
+    make generic "r/src/$file" || exit 1
+    if [ "$system" = Windows ]; then make x86-64-v3 r/src/deseq2_blood_v3.dll; fi
     exit
 fi
 work=$(mktemp -d) || exit 1

@@ -334,3 +334,22 @@ test_that("unusable input for the transformation is explained", {
   expect_error(deseq2_vst(s$counts[, 1, drop = FALSE]), "at least two samples")
   expect_error(deseq2_vst(s$counts / 2), "whole numbers")
 })
+
+test_that("the faster code for newer processors gives identical answers", {
+  allow_fast <- function(allow) .Call(deseq2blood:::allow_fast, allow)
+  on.exit(allow_fast(TRUE))
+  expect_false(allow_fast(FALSE))
+  twice <- R.version$arch == "x86_64" && Sys.info()[["sysname"]] %in% c("Linux", "Windows")
+  if (!twice) expect_false(allow_fast(TRUE))
+  skip_if_not(twice, "there is only one build for this system")
+  skip_if_not(allow_fast(TRUE), "this processor cannot run the faster code, or it did not load")
+  study <- load_study("mixed")
+  run <- function(fast) {
+    expect_identical(allow_fast(fast), fast)
+    list(
+      deseq2(study$counts, study$samples, ~ batch + age + condition, shrink = TRUE),
+      deseq2_vst(study$counts),
+      tryCatch(deseq2(study$counts[, 1:2], study$samples[1:2, ], ~ condition), error = conditionMessage))
+  }
+  expect_identical(run(TRUE), run(FALSE))
+})
