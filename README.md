@@ -11,25 +11,25 @@ You need neither Blood nor Clang for these ready-made packages.
 Windows (Intel or AMD):
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-win_amd64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-win_amd64.whl
 ```
 
 Mac with Apple silicon, macOS 15 or later:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-macosx_15_0_arm64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-macosx_15_0_arm64.whl
 ```
 
 Linux (Intel or AMD), such as Ubuntu 22.04 or later:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-manylinux_2_34_x86_64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-manylinux_2_34_x86_64.whl
 ```
 
 Linux (ARM), such as Ubuntu 22.04 or later:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-manylinux_2_34_aarch64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-manylinux_2_34_aarch64.whl
 ```
 
 ### R
@@ -39,19 +39,19 @@ Run these in R. On Windows and Mac you need no build tools.
 Windows (Intel or AMD), with R 4.5 or 4.6:
 
 ```r
-install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".zip"), repos = NULL)
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0-", getRversion()[, 1:2], ".zip"), repos = NULL)
 ```
 
 Mac with Apple silicon, macOS 15 or later, with R 4.5 or 4.6 from CRAN:
 
 ```r
-install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".tgz"), repos = NULL)
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0-", getRversion()[, 1:2], ".tgz"), repos = NULL)
 ```
 
 Linux (Intel or AMD) or WSL, such as Ubuntu 22.04 or later, with R 4.1 or later and a C compiler:
 
 ```r
-install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0.tar.gz", repos = NULL)
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0.tar.gz", repos = NULL)
 ```
 
 The [Python guide](python/README.md) and the [R guide](r/README.md) show how to use them. All versions are on the
@@ -338,8 +338,7 @@ ratios more than the seconds.
 The program uses all available processors unless told otherwise with `--threads N`. The results are the same,
 to the last digit, for any number of threads.
 
-The code here is faster than that table, which was made before the following changes; they are not in the published
-0.4.0 packages yet. Counts that several samples share are worked out once per gene, medians no longer need sorting,
+Version 0.5.0 is faster than that table, which was made before the following changes. Counts that several samples share are worked out once per gene, medians no longer need sorting,
 and the threads no longer copy their results together. The same study, in seconds, before and after (means of 3 runs,
 or 6 in R):
 
@@ -407,6 +406,9 @@ identical. In R, for 20,000 genes (medians of 3 runs):
 | 100, one | 1.59 s | 1.22 s |
 | 400, one | 5.49 s | 4.10 s |
 | 400, eight | 1.19 s | 0.99 s |
+
+Together with the changes above, the R package on Linux took 4.1 s for 400 samples on one core where 0.4.0 took 8.1 s, timed
+one after the other.
 
 The R package for Windows has only the first kind so far. Macs need no second kind.
 

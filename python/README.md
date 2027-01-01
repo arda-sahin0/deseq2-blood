@@ -20,25 +20,25 @@ It is an unofficial, early version. Do not use it for research yet.
 Windows, on Intel or AMD processors:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-win_amd64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-win_amd64.whl
 ```
 
 Mac with Apple silicon, macOS 15 or later:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-macosx_15_0_arm64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-macosx_15_0_arm64.whl
 ```
 
 Linux on Intel or AMD processors, with glibc 2.34 or newer (such as Ubuntu 22.04 or later):
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-manylinux_2_34_x86_64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-manylinux_2_34_x86_64.whl
 ```
 
 Linux on ARM processors, with the same glibc:
 
 ```sh
-pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2_blood-0.4.0-py3-none-manylinux_2_34_aarch64.whl
+pip install https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2_blood-0.5.0-py3-none-manylinux_2_34_aarch64.whl
 ```
 
 It needs Python 3.10 or later. Macs with Intel processors are not supported. Blood calls its own Windows support

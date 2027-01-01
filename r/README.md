@@ -19,19 +19,19 @@ Run one of these in R. On Windows and Mac you need no build tools.
 Windows (Intel or AMD), with R 4.5 or 4.6:
 
 ```r
-install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".zip"), repos = NULL)
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0-", getRversion()[, 1:2], ".zip"), repos = NULL)
 ```
 
 Mac with Apple silicon, macOS 15 or later, with R 4.5 or 4.6 from CRAN:
 
 ```r
-install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0-", getRversion()[, 1:2], ".tgz"), repos = NULL)
+install.packages(paste0("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0-", getRversion()[, 1:2], ".tgz"), repos = NULL)
 ```
 
 Linux (Intel or AMD) or WSL, such as Ubuntu 22.04 or later, with R 4.1 or later and a C compiler:
 
 ```r
-install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.4.0/deseq2blood_0.4.0.tar.gz", repos = NULL)
+install.packages("https://github.com/arda-sahin0/deseq2-blood/releases/download/v0.5.0/deseq2blood_0.5.0.tar.gz", repos = NULL)
 ```
 
 Packages for Windows and Mac are made for one version of R, and the first two commands pick the right one. For other
