@@ -395,6 +395,25 @@ favours DESeq2's method.
 
 `bench/run_r_tools.R` and `bench/run_pydeseq2.py` time the tools, and `bench/compare_tools.py` compares their genes.
 
+## Compared with C++
+
+Is Blood itself the reason for the speed? No. `bench/cpp/dispersion.cpp` is the slowest part, the dispersion search,
+rewritten in C++ with the same method and structure. Milliseconds on one core for 20,000 simulated genes (medians of 9
+runs; Blood 0.0.28, clang 21 and g++ 15, all for processors with AVX2):
+
+| Samples | Blood | C++, clang | C++, g++ | C++, clang, rounding like Blood |
+|---|---|---|---|---|
+| 6 | 178 | 136 | 130 | 152 |
+| 24 | 258 | 206 | 194 | 226 |
+| 100 | 757 | 631 | 602 | 697 |
+| 400 | 2,630 | 2,251 | 2,153 | 2,496 |
+
+So Blood took 17 to 37% longer. Part of that is that C++ compilers merge a multiplication and an addition into one step,
+which rounds differently; Blood never does so unasked, which is why this port gives the same digits on every system. In the
+last column C++ does not either, and its answers agree with Blood's to 13 digits, for all but one gene of Bottomly, in the
+search without the trend. These times are from before the later speed changes to the port.
+`bench/cpp/run.sh` repeats the comparison.
+
 ## Real data
 
 | Study | Samples | Design | Significant genes (R and Blood) | Blood, 1 core / all | R, analysis only |

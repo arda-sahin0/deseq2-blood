@@ -1,0 +1,41 @@
+// Times the two dispersion stages of this port on one thread, and prints what the C++ version needs to do the same
+// work and to check its answers. `run.sh` copies this into a copy of the package as timer.blood.
+namespace deseq2.timer
+
+pub fn main() fails {
+    std.sys.IoError, deseq2.counts.BadTable, deseq2.size_factors.NoUsableGenes, deseq2.design.BadDesign,
+    deseq2.dispersion.TrendNotCaptured, std.Malformed, std.Overflow
+} {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        let c = deseq2.counts.parse_tsv(std.sys.Fs.read_text(args[0])?)?
+        let d = deseq2.design.parse_tsv(std.sys.Fs.read_text(args[1])?, c.samples, "condition")?
+        let repeats: u64 = std.num.parse_u64(args[2])?
+        let factors = deseq2.size_factors.estimate(c, 1)?
+        let own = deseq2.dispersion.gene_wise(c, factors, d, 1)
+        let trend = deseq2.dispersion.fit_trend(own)?
+        let last = deseq2.dispersion.shrink(c, d, own, trend, 1)
+        for r in 0..repeats {
+            let t0: u64 = std.perf.now_ns()
+            let a = deseq2.dispersion.gene_wise(c, factors, d, 1)
+            let t1: u64 = std.perf.now_ns()
+            let b = deseq2.dispersion.shrink_with(c, d, a, trend, last.prior_variance, 1)
+            let t2: u64 = std.perf.now_ns()
+            assert b.map.len() == c.genes.len()
+            std.sys.Stdio.eprintln("blood\t${(t1 - t0).to_f64() / 1000000.0}\t${(t2 - t1).to_f64() / 1000000.0}")
+        }
+        let out: str = "${d.n} ${d.p} ${d.cells} ${c.genes.len()}\n${d.log_det} ${last.prior_variance} ${trend.spread}\n"
+        for v in factors { out.push("$v ") }
+        out.push("\n")
+        for v in d.q { out.push("$v ") }
+        out.push("\n")
+        for v in d.cell_q { out.push("$v ") }
+        out.push("\n")
+        for v in d.cell_of { out.push("$v ") }
+        out.push("\n")
+        for g in 0..c.genes.len() {
+            out.push("${trend.fitted[g]} ${own.dispersion[g]} ${own.iterations[g]} ${last.map[g]} ${last.iterations[g]}\n")
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}
