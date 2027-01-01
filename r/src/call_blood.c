@@ -20,6 +20,29 @@ extern int32_t deseq2_vst(
     double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
 extern const char *blood_last_trap_msg(void);
 
+/* On Linux with an Intel or AMD processor the library holds the same code again, faster, for processors with AVX2 (see
+   tools/build_r.sh). The answers are identical. */
+#if defined(__linux__) && defined(__x86_64__)
+extern int32_t deseq2_run_v3(
+    const uint64_t *counts, size_t counts_len, const double *lengths, size_t lengths_len, const uint8_t *samples, size_t samples_len,
+    const uint8_t *formula, size_t formula_len, const uint8_t *comparison, size_t comparison_len,
+    int32_t shrink, double alpha, double minimum, uint64_t threads, double *table, size_t table_len,
+    double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
+extern int32_t deseq2_vst_v3(
+    const uint64_t *counts, size_t counts_len, const double *lengths, size_t lengths_len, const uint8_t *samples, size_t samples_len,
+    const uint8_t *formula, size_t formula_len, const uint8_t *comparison, size_t comparison_len,
+    uint64_t most, uint64_t threads, double *values, size_t values_len,
+    double *factors, size_t factors_len, double *info, size_t info_len, uint8_t *message, size_t message_len);
+extern const char *blood_last_trap_msg_v3(void);
+#define PICK(name) (has_avx2() ? name##_v3 : name)
+static int has_avx2(void) {
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("fma");
+}
+#else
+#define PICK(name) name
+#endif
+
 typedef struct {
     size_t genes, n, known;
     uint64_t *counts;
@@ -63,7 +86,7 @@ static SEXP make_result(size_t genes, size_t columns, size_t n, int details) {
 static void finish(SEXP result, int32_t status, const uint8_t *message, const double *rows) {
     const char *said = (const char *) message;
     if (status == 0) {
-        said = blood_last_trap_msg();
+        said = PICK(blood_last_trap_msg)();
         if (!said) said = "unknown reason";
     }
     SEXP table = VECTOR_ELT(result, 2);
@@ -83,7 +106,7 @@ static SEXP call_blood(SEXP counts, SEXP lengths, SEXP texts, SEXP shrink, SEXP 
     double *rows = (double *) R_alloc(in.genes * COLUMNS, sizeof(double));
     uint8_t message[2001] = {0};
     SEXP result = PROTECT(make_result(in.genes, COLUMNS, in.n, 6));
-    int32_t status = deseq2_run(
+    int32_t status = PICK(deseq2_run)(
         in.counts, in.genes * in.n, in.lengths, in.known, in.text[0], in.length[0], in.text[1], in.length[1], in.text[2], in.length[2],
         Rf_asLogical(shrink) == TRUE, Rf_asReal(alpha), Rf_asReal(minimum), (uint64_t) Rf_asReal(threads),
         rows, in.genes * COLUMNS, REAL(VECTOR_ELT(result, 3)), in.n, REAL(VECTOR_ELT(result, 4)), 6, message, 2000);
@@ -97,7 +120,7 @@ static SEXP call_vst(SEXP counts, SEXP lengths, SEXP texts, SEXP most, SEXP thre
     double *rows = (double *) R_alloc(in.genes * in.n, sizeof(double));
     uint8_t message[2001] = {0};
     SEXP result = PROTECT(make_result(in.genes, in.n, in.n, 2));
-    int32_t status = deseq2_vst(
+    int32_t status = PICK(deseq2_vst)(
         in.counts, in.genes * in.n, in.lengths, in.known, in.text[0], in.length[0], in.text[1], in.length[1], in.text[2], in.length[2],
         (uint64_t) Rf_asReal(most), (uint64_t) Rf_asReal(threads),
         rows, in.genes * in.n, REAL(VECTOR_ELT(result, 3)), in.n, REAL(VECTOR_ELT(result, 4)), 2, message, 2000);

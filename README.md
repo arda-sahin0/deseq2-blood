@@ -353,8 +353,8 @@ or 6 in R):
 
 Most of the speed comes from `vector.blood` (logarithms and gamma functions for four samples at a time) and
 from sharing work between samples with the same factors. Designs with a measurement, such as age, gain less.
-The Python and R packages are built for any x86-64 processor, which made them about 15% slower than a build
-for recent ones.
+The command line times are for a build that needs a processor with AVX2, and the last row for one that runs on any. The
+packages now choose between the two: see "Newer processors" below.
 
 To repeat it in Ubuntu, build with `blood build deseq2.main.main --opt 3 -o deseq2`, make inputs with
 `bench/make_input.py`, then run `bench/run.py --cores 8`.
@@ -395,6 +395,21 @@ favours DESeq2's method.
 
 `bench/run_r_tools.R` and `bench/run_pydeseq2.py` time the tools, and `bench/compare_tools.py` compares their genes.
 
+### Newer processors
+
+The Python packages for Intel and AMD, and the R package on Linux, hold the compiled code twice: once for any processor,
+and once for those with AVX2, which most made since about 2015 have. They pick one when they run, and the answers are
+identical. In R, for 20,000 genes (medians of 3 runs):
+
+| Samples, threads | For any processor | With AVX2 |
+|---|---|---|
+| 6, one | 0.29 s | 0.29 s |
+| 100, one | 1.59 s | 1.22 s |
+| 400, one | 5.49 s | 4.10 s |
+| 400, eight | 1.19 s | 0.99 s |
+
+The R package for Windows has only the first kind so far. Macs need no second kind.
+
 ## Compared with C++
 
 Is Blood itself the reason for the speed? No. `bench/cpp/dispersion.cpp` is the slowest part, the dispersion search,
@@ -410,8 +425,8 @@ runs; Blood 0.0.28, clang 21 and g++ 15, all for processors with AVX2):
 
 So Blood took 17 to 37% longer. Part of that is that C++ compilers merge a multiplication and an addition into one step,
 which rounds differently; Blood never does so unasked, which is why this port gives the same digits on every system. In the
-last column C++ does not either, and its answers agree with Blood's to 13 digits, for all but one gene of Bottomly, in the
-search without the trend. These times are from before the later speed changes to the port.
+last column C++ does not either, and in the search without the trend its answers
+agree with Blood's to about 12 digits, for all but one gene of Bottomly.
 `bench/cpp/run.sh` repeats the comparison.
 
 ## Real data

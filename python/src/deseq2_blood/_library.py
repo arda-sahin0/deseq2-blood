@@ -13,6 +13,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 NAME = {"win32": "deseq2_blood.dll", "darwin": "libdeseq2_blood.dylib"}.get(sys.platform, "libdeseq2_blood.so")
+# The same library for Intel and AMD processors with AVX2: faster, with identical answers.
+FAST_NAME = NAME.replace("blood.", "blood_v3.")
 COLUMNS = 9
 REFUSED = 2
 
@@ -41,8 +43,26 @@ def _call(function, counts, lengths, genes, n, texts, options, sizes):
     raise RuntimeError(f"this copy of deseq2_blood has no {NAME}, so it cannot run on this system")
 
 
+def _has_avx2():
+    """Whether this processor and system can run FAST_NAME. Any doubt counts as no."""
+    try:
+        if sys.platform == "win32":
+            # AVX2 and BMI2, by their numbers in winnt.h. Every processor with both has the rest.
+            return all(ctypes.windll.kernel32.IsProcessorFeaturePresent(feature) for feature in (40, 60))
+        for line in pathlib.Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("flags"):
+                return {"avx2", "bmi1", "bmi2", "fma", "f16c", "movbe", "abm"} <= set(line.split())
+    except (OSError, AttributeError):
+        pass
+    return False
+
+
+def _best_name():
+    return FAST_NAME if (HERE / FAST_NAME).exists() and _has_avx2() else NAME
+
+
 def _load_and_call(counts, lengths, function, genes, n, texts, options, sizes):
-    library = ctypes.CDLL(str(HERE / NAME))
+    library = ctypes.CDLL(str(HERE / _best_name()))
     library.blood_last_trap_msg.restype = ctypes.c_char_p
     library.blood_thread_enter()
     table, factors, info = ((ctypes.c_double * size)() for size in sizes)

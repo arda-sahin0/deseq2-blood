@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from deseq2_blood import deseq2, read_transcripts, vst
+from deseq2_blood import _library, deseq2, read_transcripts, vst
 
 DATA = pathlib.Path(__file__).resolve().parents[2] / "testdata/designs"
 MIXED = "batch + number(age) + condition"
@@ -360,3 +360,16 @@ def test_bad_vst_input_is_explained(paired):
         vst(counts.iloc[:, :1])
     with pytest.raises(ValueError, match="whole numbers"):
         vst(counts / 2)
+
+
+def test_both_processor_builds_agree(monkeypatch):
+    if not (_library.HERE / _library.FAST_NAME).exists() or not (_library.HERE / _library.NAME).exists() or not _library._has_avx2():
+        pytest.skip("needs both libraries for this system, and a processor with AVX2")
+    counts, samples = load("mixed")
+    tables = []
+    for fast in (True, False):
+        monkeypatch.setattr(_library, "_has_avx2", lambda: fast)
+        assert _library._best_name() == (_library.FAST_NAME if fast else _library.NAME)
+        tables.append((deseq2(counts, samples, MIXED, compare=("low", "ctl"), shrink=True), vst(counts)))
+    pd.testing.assert_frame_equal(tables[0][0], tables[1][0], check_exact=True)
+    pd.testing.assert_frame_equal(tables[0][1], tables[1][1], check_exact=True)
