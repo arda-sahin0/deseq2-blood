@@ -338,6 +338,19 @@ ratios more than the seconds.
 The program uses all available processors unless told otherwise with `--threads N`. The results are the same,
 to the last digit, for any number of threads.
 
+The code here is faster than that table, which was made before the following changes; they are not in the published
+0.4.0 packages yet. Counts that several samples share are worked out once per gene, medians no longer need sorting,
+and the threads no longer copy their results together. The same study, in seconds, before and after (means of 3 runs,
+or 6 in R):
+
+| Samples | 1 core | 8 threads | Peak memory on 1 core |
+|---|---|---|---|
+| 6 | 0.33 to 0.30 | 0.10 to 0.10 | 13 to 14 MB |
+| 24 | 0.59 to 0.48 | 0.23 to 0.14 | 29 to 25 MB |
+| 100 | 1.7 to 1.4 | 0.47 to 0.36 | 113 to 83 MB |
+| 400 | 7.2 to 4.9 | 1.9 to 1.1 | 373 to 312 MB |
+| 400, in R | 10.1 to 6.9 | 2.7 to 1.5 | |
+
 Most of the speed comes from `vector.blood` (logarithms and gamma functions for four samples at a time) and
 from sharing work between samples with the same factors. Designs with a measurement, such as age, gain less.
 The Python and R packages are built for any x86-64 processor, which made them about 15% slower than a build

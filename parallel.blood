@@ -18,3 +18,6 @@ pub fn blocks(genes: u64) -> u64 { (genes + BLOCK - 1) / BLOCK }
 pub fn start(b: u64) -> u64 { b * BLOCK }
 
 pub fn end(b: u64, genes: u64) -> u64 { if (b + 1) * BLOCK < genes { (b + 1) * BLOCK } else { genes } }
+
+/// The block that holds `gene`.
+pub fn block_of(gene: u64) -> u64 { gene / BLOCK }

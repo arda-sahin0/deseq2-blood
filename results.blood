@@ -39,10 +39,11 @@ pub fn has_many_outliers(r: Results) -> bool {
 
 /// True when at least 3 samples have a larger count than the most outlying one: then the outlier
 /// is not driving the result, and DESeq2 keeps the p-value.
-fn keeps_p_value(c: deseq2.counts.Counts, distances: Vec<f64>, gene: u64) -> bool {
+fn keeps_p_value(c: deseq2.counts.Counts, distances: deseq2.rows.Rows, gene: u64) -> bool {
     let n: u64 = c.samples.len()
     let worst: u64 = 0
-    for i in 1..n { if distances[gene * n + i] > distances[gene * n + worst] { worst = i } }
+    let own: view [f64] = distances.row(gene)
+    for i in 1..n { if own[i] > own[worst] { worst = i } }
     let larger: u64 = 0
     for i in 0..n { if c.at(gene, i) > c.at(gene, worst) { larger = larger + 1 } }
     larger >= 3
@@ -101,7 +102,7 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
     if replaceable.contains(true) {
         for gene in 0..genes {
             let any: bool = false
-            for i in 0..n { if distances[gene * n + i] > cutoff { any = true } }
+            for v in distances.row(gene) { if v > cutoff { any = true } }
             if any { flagged.push(gene) }
         }
     }
@@ -132,9 +133,9 @@ pub fn run_against(c: deseq2.counts.Counts, d: deseq2.design.Design, reduced: Op
         if refitted > 0 {
             // Replaced samples no longer count as outliers.
             if replaceable.contains(false) {
-                let remaining: Vec<f64> = distances.clone()
-                for k in 0..remaining.len() { if replaceable[k % n] && !std.f64.is_nan(remaining[k]) { remaining[k] = 0.0 } }
-                worst = deseq2.outliers.largest(remaining, deseq2.outliers.in_cell_of(d, 3))
+                let kept: Vec<bool> = deseq2.outliers.in_cell_of(d, 3)
+                for i in 0..n { if replaceable[i] { kept[i] = false } }
+                worst = deseq2.outliers.largest(distances, kept)
             } else {
                 worst = Vec.filled<f64>(genes, std.f64.NAN)
             }

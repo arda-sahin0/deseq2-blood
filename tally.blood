@@ -1,0 +1,38 @@
+// The distinct counts of one gene. In a large study many samples share a count, and what depends on
+// the count alone then needs working out only once.
+namespace deseq2.tally
+
+/// Counts from here on are rarely shared, so each gets an entry of its own.
+const LARGE: f64 = 4096.0
+
+pub struct Tally {
+    /// The counts, in order of appearance, and how many samples have each.
+    value: Vec<f64>,
+    times: Vec<f64>,
+    /// Which of `value` each sample has.
+    index: Vec<u64>,
+}
+
+/// The tally of whole numbers `y`, zero or more.
+pub fn of(y: [f64]) -> Tally {
+    let top: f64 = 0.0
+    for v in y { if v > top && v < LARGE { top = v } }
+    // For each small count, 1 + where it is in `value`, or 0 if it has not been seen.
+    let seen: Vec<u64> = Vec.filled<u64>(top.to_u64() + 1, 0)
+    let value: Vec<f64> = Vec.with_capacity<f64>(y.len())
+    let times: Vec<f64> = Vec.with_capacity<f64>(y.len())
+    let index: Vec<u64> = Vec.with_capacity<u64>(y.len())
+    for v in y {
+        let at: u64 = value.len()
+        if v < LARGE {
+            let k: u64 = v.to_u64()
+            if seen[k] > 0 { at = seen[k] - 1 } else { seen[k] = at + 1 }
+        }
+        if at == value.len() {
+            value.push(v)
+            times.push(1.0)
+        } else { times[at] = times[at] + 1.0 }
+        index.push(at)
+    }
+    Tally { value, times, index }
+}

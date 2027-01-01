@@ -19,8 +19,11 @@ pub fn in_cell_of(d: deseq2.design.Design, least: u64) -> Vec<bool> {
 /// Mean after dropping the fraction `trim` from each end, as R's `mean(x, trim)`.
 pub fn trimmed_mean(move x: Vec<f64>, trim: f64) -> f64 requires x.len() > 0 {
     let n: u64 = x.len()
-    x.sort_by({ (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
     let cut: u64 = std.f64.floor(n.to_f64() * trim).to_u64()
+    if cut > 0 {
+        deseq2.select.place(mut x, cut - 1)
+        deseq2.select.place(mut x[cut..n], n - 2 * cut - 1)
+    }
     let sum: f64 = 0.0
     for i in cut..(n - cut) { sum = sum + x[i] }
     sum / (n - 2 * cut).to_f64()
@@ -53,14 +56,12 @@ fn robust_variance(normal: Vec<f64>, d: deseq2.design.Design, size: Vec<u64>) ->
     if largest == std.f64.NEG_INFINITY { trimmed_variance(normal, 0.125, 1.51) } else { largest }
 }
 
-/// Cook's distance of every count, one row per gene, one column per sample.
-pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit, threads: u64) -> Vec<f64> needs { std.tasks.Tasks } {
-    let out: Vec<f64> = Vec.with_capacity<f64>(f.mu.len())
+/// Cook's distance of every count.
+pub fn cooks(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, f: deseq2.wald.Fit, threads: u64) -> deseq2.rows.Rows needs { std.tasks.Tasks } {
     let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(c.genes.len()), deseq2.parallel.workers(threads), { (b: u64) -> Vec<f64> =>
         cooks_of(c, factors, d, f, deseq2.parallel.start(b), deseq2.parallel.end(b, c.genes.len()))
     })
-    for part in parts { for v in part { out.push(v) } }
-    out
+    deseq2.rows.of(move parts, c.samples.len())
 }
 
 /// The distances for the genes `from..to`.
@@ -76,11 +77,13 @@ fn cooks_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design,
             normal.push(c.at(gene, i).to_f64() / own_factors[i])
             sum = sum + normal[i]
         }
+        let fitted: view [f64] = f.mu.row(gene)
+        let hat: view [f64] = f.hat.row(gene)
         let m: f64 = sum / n.to_f64()
         let alpha: f64 = std.f64.max((robust_variance(normal, d, size) - m) / (m * m), 0.04)
         for i in 0..n {
-            let mu: f64 = f.mu[gene * n + i]
-            let h: f64 = f.hat[gene * n + i]
+            let mu: f64 = fitted[i]
+            let h: f64 = hat[i]
             let r: f64 = c.at(gene, i).to_f64() - mu
             out.push(r * r / (mu + alpha * mu * mu) / d.p.to_f64() * h / ((1.0 - h) * (1.0 - h)))
         }
@@ -89,13 +92,15 @@ fn cooks_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design,
 }
 
 /// Largest distance per gene among the samples marked in `use_sample`; NaN if there are none.
-pub fn largest(distances: Vec<f64>, use_sample: Vec<bool>) -> Vec<f64> {
+pub fn largest(distances: deseq2.rows.Rows, use_sample: Vec<bool>) -> Vec<f64> {
     let n: u64 = use_sample.len()
-    let out: Vec<f64> = Vec.new<f64>()
-    for gene in 0..distances.len() / n {
+    let genes: u64 = distances.genes()
+    let out: Vec<f64> = Vec.with_capacity<f64>(genes)
+    for gene in 0..genes {
+        let own: view [f64] = distances.row(gene)
         let best: f64 = std.f64.NAN
         for i in 0..n {
-            let d: f64 = distances[gene * n + i]
+            let d: f64 = own[i]
             if use_sample[i] && !(best >= d) { best = d }
         }
         out.push(best)
@@ -106,7 +111,7 @@ pub fn largest(distances: Vec<f64>, use_sample: Vec<bool>) -> Vec<f64> {
 /// The chosen genes, with outlying counts in `replaceable` samples set to the value expected from
 /// the gene's trimmed mean.
 pub fn replace(
-    c: deseq2.counts.Counts, factors: Vec<f64>, distances: Vec<f64>, cutoff: f64,
+    c: deseq2.counts.Counts, factors: Vec<f64>, distances: deseq2.rows.Rows, cutoff: f64,
     genes: Vec<u64>, replaceable: Vec<bool>,
 ) -> deseq2.counts.Counts {
     let n: u64 = c.samples.len()
@@ -119,7 +124,7 @@ pub fn replace(
         for i in 0..n { normal.push(c.at(gene, i).to_f64() / own_factors[i]) }
         let mean: f64 = trimmed_mean(move normal, 0.2)
         for i in 0..n {
-            let out: bool = replaceable[i] && distances[gene * n + i] > cutoff
+            let out: bool = replaceable[i] && distances.at(gene, i) > cutoff
             values.push(if out { (mean * own_factors[i]).to_u64() } else { c.at(gene, i) })
         }
     }

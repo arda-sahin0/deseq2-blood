@@ -1,0 +1,92 @@
+// Checks the pieces that keep large studies fast: finding middles without sorting, tallies of repeated counts,
+// and tables kept in blocks.
+namespace deseq2.large_study_checks
+
+/// `n` whole numbers below `top`, the same every time.
+fn mixed(n: u64, top: u64, seed: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let state: u64 = seed
+    for i in 0..n {
+        state = (state * 1103515245 + 12345) % 2147483648
+        out.push(((state / 1000) % top).to_f64())
+    }
+    out
+}
+
+fn sorted(x: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = x.clone()
+    out.sort_by({ (a: f64, b: f64) -> Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    out
+}
+
+test "the value at any place is the one sorting puts there" {
+    for n in [1u64, 2, 3, 4, 5, 8, 31, 64] {
+        for top in [1u64, 2, 5, 1000000] {
+            let x = mixed(n, top, n + top)
+            let want = sorted(x)
+            for start in [x.clone(), want.clone()] {
+                for k in 0..n {
+                    let y: Vec<f64> = start.clone()
+                    deseq2.select.place(mut y, k)
+                    assert y[k] == want[k]
+                    for i in 0..n { assert if i < k { y[i] <= y[k] } else { y[i] >= y[k] } }
+                    let again = sorted(y)
+                    for i in 0..n { assert again[i] == want[i] }
+                }
+            }
+        }
+    }
+}
+
+test "medians and trimmed means equal those from sorting" {
+    for n in [1u64, 2, 3, 7, 8, 40, 201] {
+        for top in [3u64, 100000] {
+            let x = mixed(n, top, 7 * n + top)
+            let want = sorted(x)
+            let middle: f64 = if n % 2 == 1 { want[n / 2] } else { 0.5 * (want[n / 2 - 1] + want[n / 2]) }
+            assert deseq2.size_factors.median(move x.clone()) == middle
+            for trim in [0.0f64, 0.125, 0.25, 1.0 / 3.0] {
+                let cut: u64 = std.f64.floor(n.to_f64() * trim).to_u64()
+                let sum: f64 = 0.0
+                for i in cut..n - cut { sum = sum + want[i] }
+                let mean: f64 = sum / (n - 2 * cut).to_f64()
+                assert std.f64.abs(deseq2.outliers.trimmed_mean(move x.clone(), trim) - mean) <= 1e-12 * mean
+            }
+        }
+    }
+}
+
+test "a tally has every sample once" {
+    for top in [1u64, 4, 300, 9000] {
+        let y = mixed(200, top, top)
+        // Around the size from which counts are no longer shared.
+        for v in [4095.0f64, 4096.0, 4096.0, 4095.0, 5000000000.0, 0.0] { y.push(v) }
+        let t = deseq2.tally.of(y)
+        let total: f64 = 0.0
+        for times in t.times { total = total + times }
+        assert total == y.len().to_f64() && t.index.len() == y.len() && t.times.len() == t.value.len()
+        let found: Vec<f64> = Vec.filled<f64>(t.value.len(), 0.0)
+        for i in 0..y.len() {
+            assert t.value[t.index[i]] == y[i]
+            found[t.index[i]] = found[t.index[i]] + 1.0
+        }
+        for k in 0..found.len() {
+            assert found[k] == t.times[k]
+            for other in 0..k { assert t.value[other] != t.value[k] || t.value[k] >= 4096.0 }
+        }
+    }
+}
+
+test "a table in blocks gives back every row" {
+    for genes in [1u64, 63, 64, 65, 200] {
+        let blocks: Vec<Vec<f64>> = Vec.new<Vec<f64>>()
+        for b in 0..deseq2.parallel.blocks(genes) {
+            let block: Vec<f64> = Vec.new<f64>()
+            for g in deseq2.parallel.start(b)..deseq2.parallel.end(b, genes) { for s in 0..3u64 { block.push((10 * g + s).to_f64()) } }
+            blocks.push(move block)
+        }
+        let r = deseq2.rows.of(move blocks, 3)
+        assert r.genes() == genes
+        for g in 0..genes { for s in 0..3u64 { assert r.at(g, s) == (10 * g + s).to_f64() && r.row(g)[s] == r.at(g, s) } }
+    }
+}

@@ -54,9 +54,9 @@ test "model fit and Cook's distances match R" {
         let cooks = cells(table("5_cooks.tsv")?)
         assert mu.len() == 12000
         for i in 0..12000u64 {
-            assert same(fit.mu[i], mu[i], 1e-6)
-            assert same(fit.hat[i], hat[i], 1e-6)
-            assert same(distances[i], cooks[i], 1e-6)
+            assert same(fit.mu.at(i / 12, i % 12), mu[i], 1e-6)
+            assert same(fit.hat.at(i / 12, i % 12), hat[i], 1e-6)
+            assert same(distances.at(i / 12, i % 12), cooks[i], 1e-6)
         }
     }
 }

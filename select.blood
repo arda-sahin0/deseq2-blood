@@ -1,0 +1,35 @@
+// Finds the middle of a list without sorting all of it.
+namespace deseq2.select
+
+/// Moves the value that sorting would put at `k` there, smaller ones before it and larger ones after it.
+pub fn place(mut x: [f64], k: u64) requires k < x.len() {
+    let lo: u64 = 0
+    let hi: u64 = x.len() - 1
+    while lo < hi {
+        // The middle one of three values, so that sorted lists are fast too.
+        let mid: u64 = lo + (hi - lo) / 2
+        if x[mid] < x[lo] { swap(mut x, mid, lo) }
+        if x[hi] < x[lo] { swap(mut x, hi, lo) }
+        if x[hi] < x[mid] { swap(mut x, hi, mid) }
+        let pivot: f64 = x[mid]
+        let i: u64 = lo
+        let j: u64 = hi
+        while true {
+            while x[i] < pivot { i = i + 1 }
+            while x[j] > pivot { j = j - 1 }
+            if i >= j { break }
+            swap(mut x, i, j)
+            i = i + 1
+            j = j - 1
+        }
+        // Now everything up to j is at most the pivot, and everything from j + 1 on is at least the pivot.
+        if k <= j { hi = j } else { lo = j + 1 }
+    }
+}
+
+@inline(always)
+fn swap(mut x: [f64], a: u64, b: u64) {
+    let kept: f64 = x[a]
+    x[a] = x[b]
+    x[b] = kept
+}

@@ -18,9 +18,9 @@ pub struct Fit {
     converged: Vec<bool>,
     iterations: Vec<u64>,
     deviance: Vec<f64>,
-    /// Fitted counts and leverages, one row per gene, one column per sample.
-    mu: Vec<f64>,
-    hat: Vec<f64>,
+    /// Fitted counts and leverages.
+    mu: deseq2.rows.Rows,
+    hat: deseq2.rows.Rows,
 }
 
 /// The fit of one gene; see `Fit`.
@@ -98,10 +98,11 @@ fn log_start(y: [f64], factors: [f64], mut out: [f64]) {
     for i in 0..n { out[i] = deseq2.vector.ln(y[i] / factors[i] + 0.1) }
 }
 
-/// The sum of `ln(y!)`. Overwrites `part`.
-fn log_factorials(y: [f64], mut part: [f64]) -> f64 {
+/// The sum of `ln(y!)` over samples, where `times[i]` of them have the count `y[i]`. Overwrites `part`.
+fn log_factorials(y: [f64], times: [f64], mut part: [f64]) -> f64 {
     let n: u64 = if y.len() < part.len() { y.len() } else { part.len() }
-    for i in 0..n { part[i] = deseq2.vector.lgamma(y[i] + 1.0) }
+    if times.len() < n { n = times.len() }
+    for i in 0..n { part[i] = times[i] * deseq2.vector.lgamma(y[i] + 1.0) }
     deseq2.vector.sum(part)
 }
 
@@ -253,7 +254,9 @@ pub fn fit_gene(y: [f64], factors: [f64], alpha: f64, d: deseq2.design.Design) -
     let start = d.coefficients(d.project(part))
 
     // The part of the likelihood that stays the same while the means move.
-    let fixed: f64 = deseq2.dispersion.count_part(y, size, mut part) - log_factorials(y, mut part)
+    let tally = deseq2.tally.of(y)
+    let per_count: Vec<f64> = Vec.filled<f64>(tally.value.len(), 0.0)
+    let fixed: f64 = deseq2.dispersion.count_part(tally.value, tally.times, size, mut per_count) - log_factorials(tally.value, tally.times, mut per_count)
     let means: Means = Means { eta: Vec.filled<f64>(d.cells, 0.0), rate: Vec.filled<f64>(d.cells, 0.0), log_ratio: Vec.filled<f64>(n, 0.0) }
     let log_factors: Vec<f64> = Vec.filled<f64>(n, 0.0)
     log_all(factors, mut log_factors)
@@ -366,10 +369,15 @@ fn deviances_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Des
 pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, threads: u64) -> Fit needs { std.tasks.Tasks } {
     let genes: u64 = c.genes.len()
     let out: Fit = empty_fit(genes, d)
-    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> Fit =>
+    let parts = std.tasks.for_n_bounded(deseq2.parallel.blocks(genes), deseq2.parallel.workers(threads), { (b: u64) -> (Fit, Vec<f64>, Vec<f64>) =>
         fit_of(c, factors, d, dispersion, deseq2.parallel.start(b), deseq2.parallel.end(b, genes))
     })
-    for part in parts {
+    let mu: Vec<Vec<f64>> = Vec.with_capacity<Vec<f64>>(parts.len())
+    let hat: Vec<Vec<f64>> = Vec.with_capacity<Vec<f64>>(parts.len())
+    for whole in move parts {
+        let (part, own_mu, own_hat): (Fit, Vec<f64>, Vec<f64>) = move whole
+        mu.push(move own_mu)
+        hat.push(move own_hat)
         for v in part.change { out.change.push(v) }
         for v in part.change_se { out.change_se.push(v) }
         for v in part.beta { out.beta.push(v) }
@@ -377,9 +385,9 @@ pub fn fit(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, 
         for v in part.converged { out.converged.push(v) }
         for v in part.iterations { out.iterations.push(v) }
         for v in part.deviance { out.deviance.push(v) }
-        for v in part.mu { out.mu.push(v) }
-        for v in part.hat { out.hat.push(v) }
     }
+    out.mu = deseq2.rows.of(move mu, d.n)
+    out.hat = deseq2.rows.of(move hat, d.n)
     out
 }
 
@@ -393,15 +401,17 @@ fn empty_fit(genes: u64, d: deseq2.design.Design) -> Fit {
         converged: Vec.with_capacity<bool>(genes),
         iterations: Vec.with_capacity<u64>(genes),
         deviance: Vec.with_capacity<f64>(genes),
-        mu: Vec.with_capacity<f64>(genes * n),
-        hat: Vec.with_capacity<f64>(genes * n),
+        mu: deseq2.rows.of(Vec.new<Vec<f64>>(), n),
+        hat: deseq2.rows.of(Vec.new<Vec<f64>>(), n),
     }
 }
 
-/// Fits the genes `from..to`.
-fn fit_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, from: u64, to: u64) -> Fit {
+/// Fits the genes `from..to`; returns their fitted counts and leverages apart.
+fn fit_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, dispersion: Vec<f64>, from: u64, to: u64) -> (Fit, Vec<f64>, Vec<f64>) {
     let n: u64 = d.n
     let out: Fit = empty_fit(to - from, d)
+    let mu: Vec<f64> = Vec.with_capacity<f64>((to - from) * n)
+    let hat: Vec<f64> = Vec.with_capacity<f64>((to - from) * n)
     let y: Vec<f64> = Vec.filled<f64>(n, 0.0)
     for gene in from..to {
         if std.f64.is_nan(dispersion[gene]) {
@@ -415,8 +425,8 @@ fn fit_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, d
             out.iterations.push(0)
             out.deviance.push(std.f64.NAN)
             for i in 0..n {
-                out.mu.push(std.f64.NAN)
-                out.hat.push(std.f64.NAN)
+                mu.push(std.f64.NAN)
+                hat.push(std.f64.NAN)
             }
             continue
         }
@@ -425,13 +435,13 @@ fn fit_of(c: deseq2.counts.Counts, factors: Vec<f64>, d: deseq2.design.Design, d
         let one = fit_gene(y, own_factors, dispersion[gene], d)
         for v in one.beta { out.beta.push(v) }
         for v in one.se { out.se.push(v) }
-        for v in one.mu { out.mu.push(v) }
-        for v in one.hat { out.hat.push(v) }
+        for v in one.mu { mu.push(v) }
+        for v in one.hat { hat.push(v) }
         out.change.push(one.change)
         out.change_se.push(one.change_se)
         out.converged.push(one.converged)
         out.iterations.push(one.iterations)
         out.deviance.push(one.deviance)
     }
-    out
+    (out, mu, hat)
 }

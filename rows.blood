@@ -1,0 +1,24 @@
+// A large table of one row per gene and one column per sample, kept in the blocks that the threads made, so that
+// nobody has to copy them together.
+namespace deseq2.rows
+
+pub struct Rows { blocks: Vec<Vec<f64>>, n: u64 }
+
+/// `blocks[b]` holds the genes of block `b` of `deseq2.parallel`, row by row.
+pub fn of(move blocks: Vec<Vec<f64>>, n: u64) -> Rows { Rows { blocks: move blocks, n } }
+
+/// The values of one gene.
+pub fn Rows.row(r: Rows, gene: u64) -> [f64] from { r } {
+    let b: u64 = deseq2.parallel.block_of(gene)
+    let at: u64 = (gene - deseq2.parallel.start(b)) * r.n
+    r.blocks[b][at..at + r.n]
+}
+
+pub fn Rows.at(r: Rows, gene: u64, sample: u64) -> f64 { r.row(gene)[sample] }
+
+/// How many genes there are.
+pub fn Rows.genes(r: Rows) -> u64 {
+    let values: u64 = 0
+    for b in r.blocks { values = values + b.len() }
+    values / r.n
+}
